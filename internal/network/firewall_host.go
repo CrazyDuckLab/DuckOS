@@ -1,15 +1,15 @@
 package network
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
-	"os/exec"
 	"runtime"
-	"time"
+	"slices"
+	"strings"
+
+	"github.com/CrazyDuckLab/DuckOS/internal/nftlaunch"
 )
 
 // FirewallHost performs real, bounded nftables operations. It is Agent-only:
@@ -27,48 +27,20 @@ func NewFirewallHost() (*FirewallHost, error) {
 	return &FirewallHost{run: runNFT}, nil
 }
 
+// Capture reads the owned inet/duckos table only (F7): there is no
+// global table inventory anywhere on the capture path. The absent
+// table is the canonical empty state; every other read failure is an
+// error, never a silent empty snapshot.
 func (h *FirewallHost) Capture(ctx context.Context) (NFTSnapshot, error) {
-	data, err := h.run(ctx, []string{"--json", "list", "tables"}, nil)
+	data, err := h.run(ctx, []string{"--json", "list", "table", "inet", "duckos"}, nil)
 	if err != nil {
+		if strings.Contains(err.Error(), "No such file") {
+			return NFTSnapshot{Objects: []json.RawMessage{}}, nil
+		}
 		return NFTSnapshot{}, err
 	}
-	var listing struct {
-		NFTables *[]map[string]json.RawMessage `json:"nftables"`
-	}
-	if len(data) > maxNFTSnapshotBytes || json.Unmarshal(data, &listing) != nil || listing.NFTables == nil {
-		return NFTSnapshot{}, errors.New("invalid nft table inventory")
-	}
-	found := false
-	for _, entry := range *listing.NFTables {
-		if len(entry) != 1 {
-			return NFTSnapshot{}, errors.New("ambiguous nft inventory entry")
-		}
-		if _, ok := entry["metainfo"]; ok {
-			continue
-		}
-		var table struct {
-			Family string `json:"family"`
-			Name   string `json:"name"`
-		}
-		if json.Unmarshal(entry["table"], &table) != nil || table.Family == "" || table.Name == "" {
-			return NFTSnapshot{}, errors.New("invalid nft inventory entry")
-		}
-		if table.Family == "inet" && table.Name == "duckos" {
-			if found {
-				return NFTSnapshot{}, errors.New("duplicate nft inventory entry")
-			}
-			found = true
-		}
-	}
-	if !found {
-		return NFTSnapshot{Objects: []json.RawMessage{}}, nil
-	}
-	data, err = h.run(ctx, []string{"--json", "list", "table", "inet", "duckos"}, nil)
-	if err != nil {
-		return NFTSnapshot{}, err
-	}
-	s, err := DecodeNFTSnapshot(data)
-	if err != nil || len(s.Objects) == 0 {
+	s, derr := DecodeNFTSnapshot(data)
+	if derr != nil || len(s.Objects) == 0 {
 		return NFTSnapshot{}, errors.New("owned nft table changed during capture or is unsupported")
 	}
 	return s, nil
@@ -148,6 +120,34 @@ func (h *FirewallHost) Verify(ctx context.Context, expected NFTSnapshot) error {
 	return nil
 }
 
+// AgentOwnedUnderlayComment marks the rules the AGENT (not the engine's
+// render) owns inside the rendered input chain — the VXLAN underlay
+// accepts re-installed by the post-apply hook. VerifyScope tolerates
+// them: the input chain is co-owned (the engine renders the base, the
+// agent adds its own inserts), so an exact fingerprint would roll back
+// every apply whose hook fired between the apply's readback and the
+// verify stage (live witness: "managed firewall differs from recorded
+// kernel state" rolled back address-delta applies).
+const AgentOwnedUnderlayComment = "vxlan underlay"
+
+// VerifyScope verifies the ENGINE-owned ruleset: both sides drop rules
+// carrying the agent-owned comment before the fingerprint.
+func (h *FirewallHost) VerifyScope(ctx context.Context, expected NFTSnapshot, marker string) error {
+	want, err := expected.WithoutCommentRules(marker).Fingerprint()
+	if err != nil {
+		return err
+	}
+	got, err := h.Capture(ctx)
+	if err != nil {
+		return err
+	}
+	actual, err := got.WithoutCommentRules(marker).Fingerprint()
+	if err != nil || actual != want {
+		return errors.New("managed firewall differs from recorded kernel state")
+	}
+	return nil
+}
+
 // Restore replays exclusively owned kernel state, not the entire host ruleset.
 // A lost apply acknowledgement still requires this restoration, never a retry
 // of the candidate. Other administrators must not edit the enrolled table.
@@ -163,6 +163,53 @@ func (h *FirewallHost) Restore(ctx context.Context, before NFTSnapshot) error {
 		return errors.New("firewall restore outcome uncertain")
 	}
 	return h.Verify(ctx, before)
+}
+
+// Bootstrap restores the committed firewall render at boot when the
+// owned table is absent. A reboot wipes the rendered inet/duckos table
+// while the committed configuration survives in the Agent's network
+// journal; nothing re-rendered it, so every reboot left the
+// management-plane input policy unenforced until the next Safe Apply
+// (two-VM witness: duck-lab-b, table absent 19h after boot).
+//
+// Ownership semantics mirror the restore contract:
+//   - absent table (the post-boot canonical empty) -> the committed
+//     render is applied and read back;
+//   - present table -> untouched and reported as skipped. An agent
+//     restart keeps the kernel state (no duplication), and manual edits
+//     are unattributable: silently overwriting them would destroy
+//     evidence, the same refusal the restore path enforces.
+//
+// The returned snapshot is the post-apply readback evidence.
+func (h *FirewallHost) Bootstrap(ctx context.Context, c Config) (applied bool, after NFTSnapshot, err error) {
+	p, err := Render(c)
+	if err != nil {
+		return false, NFTSnapshot{}, err
+	}
+	if len(p.NFTables) > maxNFTSnapshotBytes {
+		return false, NFTSnapshot{}, errors.New("firewall batch exceeds capacity")
+	}
+	if _, err = h.run(ctx, []string{"--check", "--file", "-"}, []byte(p.NFTables)); err != nil {
+		return false, NFTSnapshot{}, err
+	}
+	live, err := h.Capture(ctx)
+	if err != nil {
+		return false, NFTSnapshot{}, err
+	}
+	if len(live.Objects) > 0 {
+		return false, live, nil
+	}
+	if _, err = h.run(ctx, []string{"--file", "-"}, []byte(p.NFTables)); err != nil {
+		return false, NFTSnapshot{}, errors.New("firewall boot restore outcome uncertain; transaction recovery required")
+	}
+	after, err = h.Capture(ctx)
+	if err != nil {
+		return false, NFTSnapshot{}, errors.New("firewall boot restore readback failed; transaction recovery required")
+	}
+	if (len(c.Interfaces) == 0) != (len(after.Objects) == 0) {
+		return false, NFTSnapshot{}, errors.New("firewall activation state does not match intent")
+	}
+	return true, after, nil
 }
 
 // Release deletes a bounded set of objects from the live ruleset without
@@ -187,31 +234,64 @@ func (h *FirewallHost) Release(ctx context.Context, target NFTSnapshot) error {
 	return nil
 }
 
-type boundedNFTOutput struct{ bytes.Buffer }
-
-func (b *boundedNFTOutput) Write(p []byte) (int, error) {
-	if len(p) > maxNFTSnapshotBytes-b.Len() {
-		return 0, errors.New("nft output exceeds bound")
-	}
-	return b.Buffer.Write(p)
-}
-
+// runNFT routes one bounded nftables operation through the privileged
+// duck-nft-launcher over its Unix socket. BETA.3 remediation: the
+// agent holds zero capabilities, so direct nft exec fails with
+// "Operation not permitted"; the launcher (own systemd unit,
+// CAP_NET_ADMIN only) performs the netlink work after enforcing the
+// DuckOS table-ownership allowlist. The args/input split of the old
+// direct-exec seam is preserved so every caller (Capture / Check /
+// Apply / Restore / Release / forward guard) keeps its exact
+// semantics; only the transport changed. Non-Linux builds keep the
+// historical "unavailable" behaviour.
 func runNFT(parent context.Context, args []string, input []byte) ([]byte, error) {
-	if runtime.GOOS != "linux" || os.Geteuid() != 0 || len(input) > 1<<20 {
+	if runtime.GOOS != "linux" || len(input) > 1<<20 {
 		return nil, errors.New("nft operation unavailable")
 	}
-	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/sbin/nft", args...)
-	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin", "LANG=C", "LC_ALL=C"}
-	cmd.Dir = "/"
-	cmd.Stdin = bytes.NewReader(input)
-	cmd.Stderr = io.Discard
-	cmd.WaitDelay = time.Second
-	var output boundedNFTOutput
-	cmd.Stdout = &output
-	if err := cmd.Run(); err != nil {
-		return nil, errors.New("nft command failed or exceeded limits")
+	if err := parent.Err(); err != nil {
+		return nil, err
 	}
-	return append([]byte(nil), output.Bytes()...), nil
+	client := newLauncherClient()
+	switch {
+	case len(args) >= 5 && args[1] == "list" && args[2] == "table":
+		return client.ListTableJSON(args[3], args[4])
+	case slices.Contains(args, "--check"):
+		var err error
+		if slices.Contains(args, "--json") {
+			err = client.CheckJSON(input)
+		} else {
+			err = client.Check(input)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return nil, nil
+	case slices.Contains(args, "--file"):
+		var err error
+		if slices.Contains(args, "--json") {
+			err = client.ApplyJSON(input)
+		} else {
+			err = client.Apply(input)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return nil, nil
+	default:
+		return nil, errors.New("nft operation unavailable")
+	}
+}
+
+// newLauncherClient returns the launcher transport. Package-level var
+// so tests can inject a socket-backed fake.
+var newLauncherClient = func() launcherTransport { return nftlaunch.NewClient() }
+
+// launcherTransport is the seam the firewall host drives; it mirrors
+// the nftlaunch.Client surface the runNFT dispatch uses.
+type launcherTransport interface {
+	ListTableJSON(family, table string) ([]byte, error)
+	Check(batch []byte) error
+	CheckJSON(batch []byte) error
+	Apply(batch []byte) error
+	ApplyJSON(batch []byte) error
 }

@@ -103,7 +103,7 @@ func TestDV01EveryKindRegisteredWithRealLister(t *testing.T) {
 	linuxSrc := newDV01LinuxSource()
 	RegisterAllWithRealSourcesAndLinuxSource(e, wgCatalog, xcCatalog, src, linuxSrc)
 	for _, kind := range required {
-		col, err := e.ObjectList(context.Background(), kind, object.CollectionParams{})
+		col, err := e.ObjectList(context.Background(), "", kind, object.CollectionParams{})
 		if err != nil {
 			t.Fatalf("%s: ObjectList error: %v", kind, err)
 		}
@@ -140,7 +140,7 @@ func TestDV01RuntimeUnavailableSubcase(t *testing.T) {
 		"route.map",
 	}
 	for _, kind := range linuxKinds {
-		col, _ := e.ObjectList(context.Background(), kind, object.CollectionParams{})
+		col, _ := e.ObjectList(context.Background(), "", kind, object.CollectionParams{})
 		if col.Complete {
 			t.Fatalf("%s: Complete=true on missing source is a contract violation (placeholder проваливает test)", kind)
 		}
@@ -231,6 +231,21 @@ func (dv01LinuxSource) AnycastOSPFAreas(_ context.Context) ([]object.ViewObject,
 	}}, nil
 }
 
+func (dv01LinuxSource) RoutingVRFs(_ context.Context) ([]object.ViewObject, error) {
+	return nil, nil
+}
+func (dv01LinuxSource) RoutingBFD(_ context.Context) ([]object.ViewObject, error) {
+	return nil, nil
+}
+func (dv01LinuxSource) RoutingRPKI(_ context.Context) ([]object.ViewObject, error) {
+	return nil, nil
+}
+func (dv01LinuxSource) RoutingPIM(_ context.Context) ([]object.ViewObject, error) {
+	return nil, nil
+}
+func (dv01LinuxSource) RoutingVRRP(_ context.Context) ([]object.ViewObject, error) {
+	return nil, nil
+}
 func (dv01LinuxSource) AnycastISISAreas(_ context.Context) ([]object.ViewObject, error) {
 	return []object.ViewObject{{
 		Ref:          object.ObjectRef{Kind: "isis.area", ID: "synthetic-isis-1"},
@@ -263,7 +278,7 @@ func TestDV01WireguardCatalogRealLister(t *testing.T) {
 	wgKinds := []string{"wireguard.server", "wireguard.peer"}
 	xrayKinds := []string{"xray.server", "xray.user", "xray.profile", "xray.subscription"}
 	for _, kind := range append(append([]string{}, wgKinds...), xrayKinds...) {
-		col, _ := e.ObjectList(context.Background(), kind, object.CollectionParams{})
+		col, _ := e.ObjectList(context.Background(), "", kind, object.CollectionParams{})
 		if col.Complete {
 			t.Fatalf("%s with nil catalog must NOT claim Complete=true (contract: placeholder проваливает test)", kind)
 		}
@@ -297,7 +312,7 @@ func TestDV01WireguardCatalogRealLister(t *testing.T) {
 	RegisterAllWith(e, wgCatalog, xcCatalog)
 
 	for _, kind := range wgKinds {
-		col, err := e.ObjectList(context.Background(), kind, object.CollectionParams{})
+		col, err := e.ObjectList(context.Background(), "", kind, object.CollectionParams{})
 		if err != nil {
 			t.Fatalf("%s: ObjectList error: %v", kind, err)
 		}
@@ -309,7 +324,7 @@ func TestDV01WireguardCatalogRealLister(t *testing.T) {
 		}
 	}
 	for _, kind := range xrayKinds {
-		col, err := e.ObjectList(context.Background(), kind, object.CollectionParams{})
+		col, err := e.ObjectList(context.Background(), "", kind, object.CollectionParams{})
 		if err != nil {
 			t.Fatalf("%s: ObjectList error: %v", kind, err)
 		}
@@ -346,7 +361,7 @@ func (dv01ListerSource) Doctor(_ context.Context) (doctor.Snapshot, error) {
 	}, nil
 }
 
-func (dv01ListerSource) QoS(_ context.Context) (qos.Status, error) {
+func (dv01ListerSource) QoS(_ context.Context, _ string) (qos.Status, error) {
 	return qos.Status{
 		Topology: qos.Topology{
 			SchemaVersion: qos.SchemaVersion,

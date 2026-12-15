@@ -62,6 +62,9 @@ func (e *TrafficExplanation) finish(decision, summary string) (TrafficExplanatio
 // Simulate evaluates only the supplied candidate. It never executes commands,
 // opens sockets, resolves DNS, changes configuration or confirms Safe Apply.
 func Simulate(c Config, q TrafficQuestion) (TrafficExplanation, error) {
+	if c.XrayRouting != nil {
+		return TrafficExplanation{}, errors.New("transparent proxy decisions require runtime evidence; offline simulation is unavailable")
+	}
 	if err := c.Validate(); err != nil {
 		return TrafficExplanation{}, err
 	}

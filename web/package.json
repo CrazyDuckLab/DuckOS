@@ -14,7 +14,10 @@
     "format:check": "prettier --check src vite.config.ts tsconfig.json index.html package.json",
     "build": "npm run typecheck && vite build",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "preview": "vite preview",
+    "test:e2e": "playwright test",
+    "test:e2e:live": "playwright test -c playwright.live.config.ts"
   },
   "dependencies": {
     "qrcode": "1.5.4",

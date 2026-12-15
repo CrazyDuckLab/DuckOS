@@ -41,6 +41,7 @@ import (
 
 	"github.com/CrazyDuckLab/DuckOS/internal/agent"
 	"github.com/CrazyDuckLab/DuckOS/internal/engine"
+	"github.com/CrazyDuckLab/DuckOS/internal/identity"
 	"github.com/CrazyDuckLab/DuckOS/internal/qos"
 )
 
@@ -66,6 +67,14 @@ type dv00Fixture struct {
 	stopped    bool
 }
 
+// dv00AssertionKey is the forwarded-identity secret every dv00 Engine
+// call signs with and the fixture agent re-authorizes against.
+const dv00AssertionKey = "dv00-production-assertion-key-for-forwarded-identity"
+
+// dv00Token returns a valid forwarded operator token for the fixture.
+func dv00Token() string {
+	return identity.ForwardedToken(dv00AssertionKey, identity.User{Username: "dv00-operator", Role: identity.NetworkAdmin})
+}
 func newDV00Fixture(t *testing.T) *dv00Fixture {
 	t.Helper()
 	withRoot(t, "ip", "tc")
@@ -96,6 +105,10 @@ func newDV00Fixture(t *testing.T) *dv00Fixture {
 	}
 	handler := agent.NewHandler(nil)
 	handler.EnableQoS(host)
+	// The production Engine forwards the operator identity signed with
+	// the fixture assertion key; the agent re-authorizes QoS mutations
+	// against it before the mutator runs.
+	handler.EnableQoSAccess(identity.ForwardedAccess{Secret: dv00AssertionKey})
 
 	sockPath := filepath.Join(dir, "agent.sock")
 	listener, err := net.Listen("unix", sockPath)
@@ -211,7 +224,7 @@ func TestDV00ProductionPathRealMutation(t *testing.T) {
 		t.Fatalf("dummy0 already has pfifo before apply: %s", before)
 	}
 
-	out, err := eng.QoSApply(context.Background(), planPfifo("dummy0"))
+	out, err := eng.QoSApply(context.Background(), dv00Token(), planPfifo("dummy0"))
 	if err != nil {
 		t.Fatalf("Engine.QoSApply: %v", err)
 	}
@@ -236,7 +249,7 @@ func TestDV00ProductionPathRollback(t *testing.T) {
 	f := newDV00Fixture(t)
 	eng := f.engineFor(t)
 
-	if _, err := eng.QoSApply(context.Background(), planPfifo("dummy0")); err != nil {
+	if _, err := eng.QoSApply(context.Background(), dv00Token(), planPfifo("dummy0")); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 	mid := f.tcOracle(t, "dummy0")
@@ -244,7 +257,7 @@ func TestDV00ProductionPathRollback(t *testing.T) {
 		t.Fatalf("apply did not install pfifo: %s", mid)
 	}
 
-	if _, err := eng.QoSRollback(context.Background()); err != nil {
+	if _, err := eng.QoSRollback(context.Background(), dv00Token()); err != nil {
 		t.Fatalf("rollback: %v", err)
 	}
 	after := f.tcOracle(t, "dummy0")
@@ -270,7 +283,7 @@ func TestDV00NegativeInvalidPlan(t *testing.T) {
 			Args: []string{"root", "pfifo"},
 		}},
 	}
-	if _, err := eng.QoSApply(context.Background(), bad); err == nil {
+	if _, err := eng.QoSApply(context.Background(), dv00Token(), bad); err == nil {
 		t.Fatalf("Engine accepted plan with wrong schemaVersion (fake success)")
 	}
 	after := f.tcOracle(t, "dummy0")
@@ -291,7 +304,7 @@ func TestDV00AgentUnavailableDoesNotFakeSuccess(t *testing.T) {
 	before := f.tcOracle(t, "dummy0")
 	f.stop(t)
 
-	out, err := eng.QoSApply(context.Background(), planPfifo("dummy0"))
+	out, err := eng.QoSApply(context.Background(), dv00Token(), planPfifo("dummy0"))
 	if err == nil {
 		t.Fatalf("Engine returned success after agent stop (fake success): out=%+v", out)
 	}
@@ -317,7 +330,7 @@ func TestDV00NonexistentLinkNoFakeSuccess(t *testing.T) {
 
 	before := f.tcOracle(t, "dummy0")
 	bad := planPfifo("nosuch0")
-	out, err := eng.QoSApply(context.Background(), bad)
+	out, err := eng.QoSApply(context.Background(), dv00Token(), bad)
 	if err == nil {
 		t.Fatalf("Engine accepted plan against non-existent link (fake success): out=%+v", out)
 	}

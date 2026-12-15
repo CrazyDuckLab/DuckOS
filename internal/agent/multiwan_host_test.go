@@ -21,7 +21,7 @@ func sampleTopology() multiwan.Topology {
 			{Target: "1.1.1.1", Method: multiwan.HealthMethodICMP, Timeout: 1 * time.Second},
 		},
 		Interval: 10 * time.Second,
-		Table:    200,
+		Table:    10100,
 		Primary:  "wan-1",
 	}
 	t, _ := multiwan.Build([]multiwan.Group{g}, time.Now())
@@ -96,5 +96,21 @@ func TestMultiWANHostContextCancel(t *testing.T) {
 	cancel()
 	if _, _, _, err := h.MultiWAN(ctx); err == nil {
 		t.Fatal("cancelled context accepted")
+	}
+}
+
+func TestUnifiedMultiWANFirstRunAcceptsInitialTopology(t *testing.T) {
+	host, err := NewMultiWANHost(multiwan.Topology{SchemaVersion: multiwan.SchemaVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(host.Topology().Groups) != 0 {
+		t.Fatal("initial state fabricated a WAN")
+	}
+	if err := host.UpdateTopology(sampleTopology()); err != nil {
+		t.Fatal(err)
+	}
+	if len(host.Topology().Groups) == 0 {
+		t.Fatal("initial topology not accepted")
 	}
 }

@@ -339,3 +339,26 @@ func TestRenderSetConf_NoSecretInOutput(t *testing.T) {
 	}
 	_ = errors.New
 }
+
+// TestParseOpRouteVerbs: the route surface (F-6) parses and validates
+// like every other verb — canonical interface, canonical prefix,
+// unknown keys refused.
+func TestParseOpRouteVerbs(t *testing.T) {
+	if op, err := ParseOp(`op=ROUTE_ADD ifname=wg0 prefix=10.88.0.0/24`); err != nil {
+		t.Fatalf("route add parse: %v", err)
+	} else if op.Prefix != "10.88.0.0/24" || op.Verb != VerbRouteAdd {
+		t.Fatalf("route add parsed: %+v", op)
+	}
+	if _, err := ParseOp(`op=ROUTE_DEL ifname=wg0 prefix=172.30.0.0/24`); err != nil {
+		t.Fatalf("route del parse: %v", err)
+	}
+	if _, err := ParseOp(`op=ROUTE_SHOW ifname=wg0 prefix=10.88.0.0/24`); err != nil {
+		t.Fatalf("route show parse: %v", err)
+	}
+	if _, err := ParseOp(`op=ROUTE_ADD ifname=wg0 prefix="10.0.0.0; rm -rf /"`); err == nil {
+		t.Fatal("a hostile route prefix must be refused at the protocol gate")
+	}
+	if _, err := ParseOp(`op=ROUTE_ADD ifname=eth0 prefix=10.88.0.0/24`); err == nil {
+		t.Fatal("route ops outside the wg namespace must be refused")
+	}
+}

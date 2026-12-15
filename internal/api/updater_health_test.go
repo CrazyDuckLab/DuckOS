@@ -30,7 +30,7 @@ func TestUpdaterReadinessEnrolledProductionAuth(t *testing.T) {
 	if _, err := auth.Enroll("owner", "Synthetic enrolled health test 2026!"); err != nil {
 		t.Fatal(err)
 	}
-	session, _, err := auth.Login("owner", "Synthetic enrolled health test 2026!")
+	session, _, err := auth.Login("owner", "Synthetic enrolled health test 2026!", "")
 	if err != nil {
 		t.Fatal(err)
 	}

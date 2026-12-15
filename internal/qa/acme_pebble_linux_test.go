@@ -417,6 +417,35 @@ func (t *pebbleHTTPTransport) GetChallenges(orderURL string) ([]acme.Challenge, 
 	return all, nil
 }
 
+// Interface completion: the QA transport predates the full lifecycle
+// interface. The per-authorization/trigger/poll methods are provided
+// so the type satisfies acme.Transport; the QA flow below drives the
+// wire directly and does not exercise them.
+func (t *pebbleHTTPTransport) SetKID(kid string) { t.account = kid }
+
+func (t *pebbleHTTPTransport) KID() string { return t.account }
+
+func (t *pebbleHTTPTransport) GetOrder(orderURL string) (acme.Order, error) {
+	var o acme.Order
+	if _, err := t.postAsGetForAuthed(orderURL, &o); err != nil {
+		return o, err
+	}
+	return o, nil
+}
+
+func (t *pebbleHTTPTransport) GetAuthorization(authzURL string) (acme.Authorization, error) {
+	var a acme.Authorization
+	if _, err := t.postAsGetForAuthed(authzURL, &a); err != nil {
+		return a, err
+	}
+	return a, nil
+}
+
+func (t *pebbleHTTPTransport) TriggerChallenge(challengeURL string) error {
+	_, err := t.postSigned(challengeURL, mustJWS([]byte(`{}`)), true, nil)
+	return err
+}
+
 func (t *pebbleHTTPTransport) FinalizeOrder(orderURL, csr string) (acme.Order, error) {
 	var o acme.Order
 	payload, _ := json.Marshal(map[string]any{"csr": csr})
@@ -444,9 +473,12 @@ func (t *pebbleHTTPTransport) DownloadCert(certURL string) ([]byte, error) {
 	return io.ReadAll(resp.Body)
 }
 
-func (t *pebbleHTTPTransport) Revoke(certURL string, reason int) error {
-	payload, _ := json.Marshal(map[string]any{"reason": reason})
-	_, err := t.postSigned(certURL+"/revoke", payload, true, nil)
+func (t *pebbleHTTPTransport) Revoke(revokeCertURL string, certDER []byte, reason int) error {
+	payload, _ := json.Marshal(map[string]any{
+		"certificate": base64.RawURLEncoding.EncodeToString(certDER),
+		"reason":      reason,
+	})
+	_, err := t.postSigned(revokeCertURL, payload, true, nil)
 	return err
 }
 
@@ -675,8 +707,13 @@ func TestACMEPebbleProtocolFlow(t *testing.T) {
 		t.Fatalf("downloaded cert is not a PEM bundle: %s", cert)
 	}
 	t.Logf("issued cert bundle:\n%s", string(cert))
-	// Revoke to exercise the revoke path.
-	if err := tr.Revoke(finalized.CertURL, 0); err != nil {
+	// Revoke to exercise the revoke path: the DER goes to the
+	// directory's revokeCert endpoint (RFC 8555 §7.6).
+	if dirEntry.RevokeCert == "" {
+		t.Fatal("pebble directory lacks revokeCert")
+	}
+	certDER := firstPEMCertDER(t, cert)
+	if err := tr.Revoke(dirEntry.RevokeCert, certDER, 0); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
 	after := CaptureManagementBoundary(t)
@@ -772,6 +809,23 @@ func generateCSR(t testing.TB, domain string) string {
 	// it verbatim. Pebble's test server is lenient.
 	_ = csrPEM
 	return base64URLEncode(csrDER)
+}
+
+// firstPEMCertDER extracts the DER of the first PEM CERTIFICATE
+// block in a downloaded chain.
+func firstPEMCertDER(t testing.TB, chain []byte) []byte {
+	t.Helper()
+	rest := chain
+	for {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			t.Fatal("no PEM CERTIFICATE block in the issued chain")
+		}
+		if block.Type == "CERTIFICATE" {
+			return block.Bytes
+		}
+	}
 }
 
 func base64URLEncode(b []byte) string {

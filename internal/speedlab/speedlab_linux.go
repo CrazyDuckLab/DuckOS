@@ -20,9 +20,7 @@ package speedlab
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/subtle"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -37,18 +35,7 @@ import (
 // allow-list, default timeouts, default client UA. The
 // production wiring reads this from /etc/duckos/speedlab.yaml;
 // tests use newTestHost with an explicit allow-list.
-// RuntimeConfig is the platform-specific policy. The
-// production wiring reads this from /etc/duckos/speedlab.yaml;
-// tests use a stub. An empty AllowedHosts refuses every
-// probe — the safe default.
-type RuntimeConfig struct {
-	AllowedHosts  []string
-	AllowPrivate  bool
-	AllowLoopback bool
-	DialTimeout   time.Duration
-	TotalTimeout  time.Duration
-	UserAgent     string
-}
+// RuntimeConfig lives in config.go (platform-neutral policy data).
 
 // runtimeConfig is the unexported alias kept for the
 // internal helpers below; it mirrors RuntimeConfig so the
@@ -449,14 +436,5 @@ func newBoundedClient(cfg runtimeConfig) *http.Client {
 	}
 }
 
-// SecureRandomID returns a 32-hex-character opaque identifier.
-// Used by callers (CLI, API) to populate Request.ID before the
-// Host sees the request. We expose this here so every caller
-// uses the same entropy source.
-func SecureRandomID() string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return ""
-	}
-	return fmt.Sprintf("%032x", binary.BigEndian.Uint64(b[:8])) + fmt.Sprintf("%032x", binary.BigEndian.Uint64(b[8:]))
-}
+// SecureRandomID lives in randomid.go (platform-neutral; crypto/rand
+// only) so CLI and API callers on every host share one entropy source.

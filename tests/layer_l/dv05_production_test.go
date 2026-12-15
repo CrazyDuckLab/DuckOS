@@ -170,14 +170,14 @@ func newDV05Fixture(t *testing.T) *dv05Fixture {
 	if _, err := ident.Enroll("dv05-owner", dv05TestPassword); err != nil {
 		t.Fatalf("identity.Enroll: %v", err)
 	}
-	ownerTok, _, err := ident.Login("dv05-owner", dv05TestPassword)
+	ownerTok, _, err := ident.Login("dv05-owner", dv05TestPassword, "198.51.100.7")
 	if err != nil {
 		t.Fatalf("identity.Login(owner): %v", err)
 	}
 	if _, err := ident.CreateUser(ownerTok, "dv05-admin", dv05TestPassword, identity.NetworkAdmin); err != nil {
 		t.Fatalf("identity.CreateUser(admin): %v", err)
 	}
-	adminTok, _, err := ident.Login("dv05-admin", dv05TestPassword)
+	adminTok, _, err := ident.Login("dv05-admin", dv05TestPassword, "198.51.100.8")
 	if err != nil {
 		t.Fatalf("identity.Login(admin): %v", err)
 	}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/CrazyDuckLab/DuckOS/internal/network"
 	"github.com/CrazyDuckLab/DuckOS/internal/state"
+	"log"
 )
 
 // ErrConfigRuntimeUnavailable is fail-closed: a journal is not a Linux coordinator.
@@ -348,6 +349,9 @@ func diffFindings(curr, cand network.Config) []ConfigFinding {
 			Detail: "DNS scope changed",
 		})
 	}
+	if !reflect.DeepEqual(cand.XrayRouting, curr.XrayRouting) {
+		findings = append(findings, ConfigFinding{Code: "xray_routing_changed", Severity: "warning", Object: "xray-routing", Detail: "client TCP/DNS policy and explicit IPv6 protection change"})
+	}
 	if !reflect.DeepEqual(cand.Firewall, curr.Firewall) {
 		findings = append(findings, ConfigFinding{
 			Code: "firewall_changed", Severity: "info", Object: "config",
@@ -430,7 +434,12 @@ func (c *Config) Prepare(ctx context.Context, req ConfigApplyRequest) (PublicTra
 		return PublicTransaction{}, err
 	}
 	if req.RequestID != "" && !state.ValidTransactionID(req.RequestID) {
+		log.Printf("config-apply debug: invalid request id %.16s", req.RequestID)
 		return PublicTransaction{}, state.ErrConflict
+	}
+	if st, serr := c.Status(ctx); serr == nil {
+		log.Printf("config-apply debug: store-current=%.12s expected=%.12s pending=%v restore=%v",
+			st.Current.ID, req.Expected, st.Pending != nil, st.RestoreRequestID != "")
 	}
 	if req.Window <= 0 {
 		req.Window = 120
@@ -485,8 +494,28 @@ func (c *Config) Rollback(ctx context.Context, txID, requestID string) (ApplyOut
 		return ApplyOutcome{}, err
 	}
 	st, err := net.Status(ctx)
-	if err != nil {
+	if err != nil && !errors.Is(err, state.ErrConflict) {
 		return ApplyOutcome{}, err
+	}
+	if err == nil {
+		out := outcomeFromState(st, txID, "rolled-back")
+		if out.Receipt != nil {
+			return out, nil
+		}
+	}
+	// The terminal is durable in the canonical journal even when a
+	// status poll cannot be reconciled (an Agent that moved past the
+	// transaction's base, or a raced poll). Read the receipt from the
+	// journal instead of claiming an unknown phase; the divergence
+	// itself stays visible on the status surface.
+	snap, serr := c.store.Snapshot()
+	if serr != nil {
+		return ApplyOutcome{}, serr
+	}
+	for _, o := range snap.Outcomes {
+		if o.TransactionID == txID && o.Result == "rolled-back" && !o.CompletedAt.IsZero() {
+			return ApplyOutcome{TransactionID: txID, Phase: "rolled-back", Receipt: &PublicReceipt{TransactionID: txID, BaseRevision: o.Before, NewRevision: o.Before, CompletedAt: o.CompletedAt, Outcome: o.Result}}, nil
+		}
 	}
 	out := outcomeFromState(st, txID, "rolled-back")
 	if out.Receipt == nil {

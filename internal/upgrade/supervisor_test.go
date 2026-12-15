@@ -512,6 +512,50 @@ func TestH08JournalFailureBeforeSelectionHasNoLiveEffects(t *testing.T) {
 	}
 }
 
+// A lost stage response must never become a second activation identity: the
+// same signed release staged again is refused by its durable release
+// directory, the candidate identity is unchanged, and activation still
+// requires the explicit authorized call.
+func TestStageDuplicateReleaseIdentityRefusedWithoutEffects(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("native Linux candidate")
+	}
+	priv, pub := mustKey(t)
+	keys := []ed25519.PublicKey{pub}
+	dir := t.TempDir()
+	store, err := NewReleaseStore(filepath.Join(dir, "store"), 64<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &processRuntime{root: filepath.Join(dir, "installed"), socket: filepath.Join(dir, "runtime.sock")}
+	defer r.Stop(context.Background())
+	s, err := OpenSupervisor(store, keys, runtime.GOARCH, r.root, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	plan := nativeCandidate(t, priv, "vrepeat", false)
+	if err := s.Stage(plan); err != nil {
+		t.Fatal(err)
+	}
+	if s.State().Candidate != "vrepeat" {
+		t.Fatalf("candidate = %q, want vrepeat", s.State().Candidate)
+	}
+	if err := s.Stage(plan); err == nil {
+		t.Fatal("duplicate stage of the same signed release accepted")
+	}
+	if s.State().Candidate != "vrepeat" || s.State().Active != "" {
+		t.Fatalf("state changed by the refused retry: %+v", s.State())
+	}
+	entries, err := os.ReadDir(filepath.Join(r.root, "releases"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "vrepeat" {
+		t.Fatalf("unexpected release directories: %v", entries)
+	}
+}
+
 func TestH08AcceptedActivationSurvivesRequestCancellation(t *testing.T) {
 	priv, pub := mustKey(t)
 	dir := t.TempDir()

@@ -130,15 +130,7 @@ func (c *Collector) Overview(ctx context.Context) (model.Overview, error) {
 	if commandErr != nil || parseErr != nil {
 		issue(&o, "services", "services_unavailable", "Allowlisted systemd service state could not be read completely.")
 	}
-	data, commandErr = runFixed(ctx, "/usr/sbin/nft", "-j", "list", "ruleset")
-	if commandErr == nil {
-		if nft, err := parseNFT(data); err == nil {
-			o.NFTables = nft
-		}
-	}
-	if o.NFTables.Status == "unavailable" {
-		issue(&o, "nftables", "nftables_unavailable", "nftables ruleset is unavailable, denied, or exceeds the observation limit.")
-	}
+	c.observeNFT(ctx, &o)
 	if err := ctx.Err(); err != nil {
 		return model.Overview{}, err
 	}

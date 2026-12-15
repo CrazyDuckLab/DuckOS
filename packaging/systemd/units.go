@@ -13,3 +13,24 @@ func DNSMasq() string { return dnsMasqUnit }
 var networkRecoveryUnit string
 
 func NetworkRecovery() string { return networkRecoveryUnit }
+
+//go:embed duck-hostapd.service
+var hostapdUnit string
+
+func Hostapd() string { return hostapdUnit }
+
+//go:embed duck-route-launcher.service
+var routeLauncherUnit string
+
+//go:embed duck-link-launcher.service
+var linkLauncherUnit string
+
+func RouteLauncher() string { return routeLauncherUnit }
+
+// LinkLauncher returns the bridge-port launcher unit.
+func LinkLauncher() string { return linkLauncherUnit }
+
+//go:embed duck-tc-launcher.service
+var tcLauncherUnit string
+
+func TCLauncher() string { return tcLauncherUnit }

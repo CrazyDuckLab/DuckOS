@@ -28,8 +28,8 @@ type objectListTestEngine struct {
 	*engine.Engine
 }
 
-func (o *objectListTestEngine) ObjectList(ctx context.Context, kind string, params object.CollectionParams) (object.Collection, error) {
-	return o.Engine.ObjectList(ctx, kind, params)
+func (o *objectListTestEngine) ObjectList(ctx context.Context, token string, kind string, params object.CollectionParams) (object.Collection, error) {
+	return o.Engine.ObjectList(ctx, token, kind, params)
 }
 
 func writeIndex(dir string) error {

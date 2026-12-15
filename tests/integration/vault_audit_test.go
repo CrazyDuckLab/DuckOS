@@ -192,7 +192,7 @@ func TestIdentityAuditDoesNotCarryPlaintext(t *testing.T) {
 	if _, err := svc.Enroll("operator-1", "hunter2-"+vaultMarker); err != nil {
 		t.Fatalf("Enroll: %v", err)
 	}
-	tok, _, err := svc.Login("operator-1", "hunter2-"+vaultMarker)
+	tok, _, err := svc.Login("operator-1", "hunter2-"+vaultMarker, "198.51.100.9")
 	if err != nil {
 		t.Fatalf("Login: %v", err)
 	}

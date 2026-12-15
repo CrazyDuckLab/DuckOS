@@ -164,6 +164,14 @@ func (r VaultResolver) Resolve(_ context.Context, ref vault.Reference) ([]byte, 
 const (
 	StandardVaultPath       = "/var/lib/duckos-agent/vault"
 	StandardVaultMasterPath = "/var/lib/duckos-agent/vault/master.key"
+	// StandardWanPPPDir is the fixed owned directory the managed
+	// routing adapter renders PPPoE/L2TP dialer artifacts into
+	// (pppd peer files, xl2tpd LAC definitions, systemd units).
+	StandardWanPPPDir = "/var/lib/duckos-agent/wan-ppp"
+	// StandardDNSArtifactsDir is the fixed root-owned directory the
+	// managed routing adapter swaps the rendered dnsmasq.conf into
+	// (served by duck-dnsmasq.service, see packaging/systemd).
+	StandardDNSArtifactsDir = "/etc/duckos-dnsmasq"
 )
 
 func readMasterKey(path string) ([]byte, error) {

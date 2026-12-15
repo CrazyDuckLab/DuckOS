@@ -64,14 +64,30 @@ fi
 STAGE=$DIST/xray-core
 mkdir -p "$STAGE"
 
+# Both online and offline payloads must match the reviewed extracted-ELF pin.
+verify_elf_pin() {
+  local elf_sha pinned
+  elf_sha=$(sha256sum < "$STAGE/$BINNAME" | awk '{print $1}')
+  pinned=$(sed -n "s/^.*'${ARCH}:${BINNAME}:\([0-9a-f]\{64\}\)'.*$/\1/p" "$ROOT/scripts/install.sh" | head -n 1)
+  [[ -n "$pinned" && "$elf_sha" == "$pinned" ]] || {
+    printf 'stage_xray: installer pin mismatch for %s; refusing artifact.\n' "$BINNAME" >&2
+    return 1
+  }
+}
+
 if [[ -n "${XRAY_CORE_STAGE_DIR:-}" ]]; then
-  # Offline build: caller pre-staged the xray-core directory.
-  [[ -f "$XRAY_CORE_STAGE_DIR/$BINNAME" ]] || { printf 'offline stage missing %s\n' "$XRAY_CORE_STAGE_DIR/$BINNAME" >&2; exit 1; }
+  [[ -f "$XRAY_CORE_STAGE_DIR/$BINNAME" ]] || { printf 'offline stage missing %s\n' "$BINNAME" >&2; exit 1; }
+  [[ $(cat "$XRAY_CORE_STAGE_DIR/XRAY_CORE_VERSION") == "$VERSION" ]] || { printf 'offline stage version mismatch\n' >&2; exit 1; }
+  # Accept the canonical already-staged filename and an upstream LICENSE.
+  LICENSE_SOURCE="$XRAY_CORE_STAGE_DIR/XRAY_CORE_LICENSE"
+  [[ -s "$LICENSE_SOURCE" ]] || LICENSE_SOURCE="$XRAY_CORE_STAGE_DIR/LICENSE"
+  [[ -s "$LICENSE_SOURCE" ]] || { printf 'offline stage missing license\n' >&2; exit 1; }
   install -m 0755 "$XRAY_CORE_STAGE_DIR/$BINNAME" "$STAGE/$BINNAME"
-  install -m 0644 "$XRAY_CORE_STAGE_DIR/LICENSE"     "$STAGE/XRAY_CORE_LICENSE"
+  verify_elf_pin
+  install -m 0644 "$LICENSE_SOURCE" "$STAGE/XRAY_CORE_LICENSE"
   printf '%s\n' "$VERSION" > "$STAGE/XRAY_CORE_VERSION"
-  ( cd "$STAGE" && sha256sum "$BINNAME" LICENSE > XRAY_CORE_SHA256SUMS )
-  printf 'stage_xray: copied from %s\n' "$XRAY_CORE_STAGE_DIR"
+  ( cd "$STAGE" && sha256sum "$BINNAME" > XRAY_CORE_SHA256SUMS )
+  printf 'stage_xray: verified offline %s\n' "$BINNAME"
   exit 0
 fi
 

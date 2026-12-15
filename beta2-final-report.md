@@ -157,13 +157,13 @@
 - No new tag. `v0.1.0-beta.1` untouched.
 
 ## Lab deploy state (both VMs identical, end of run)
-- VM A (duck-beta-01, eth0 [redacted management address]):
+- VM A (duck-lab-b, eth0 [redacted management address]):
   - `duck-agent` sha256 `ea2b6666d40d79d579b25ace5f9b0852f4f04de92596c9cc09a3befe588ff08b`
   - `duck-api` sha256 `31708bf90062f11f4fdd01e38df8c0354bfd3401047e7cd9ccb29897991bc097`
   - `duck-wg-launcher` sha256 `da305a419a87d32c6774b8bdc343e9da5619ecf3592cb8d01b7c2e1d6aa3b5d0`
   - VERSION `1.0.0-dev.90be1e00ae6c`; `/opt/duckos/current/VERSION` updated.
   - All 4 services active; `/run/duckos-agent = root:duckos 0750`; API 200; REALITY data-plane test PASS.
-- VM B (duck-dev-01, eth0 [redacted management address]):
+- VM B (duck-lab-a, eth0 [redacted management address]):
   - Identical artifact set, same SHA-256 values.
   - B-009 fix verified (reboot → wg-launcher auto-starts without manual intervention); wg-quick@.service masked.
   - All 4 services active; `/run/duckos-agent = root:duckos 0750`; API 200.

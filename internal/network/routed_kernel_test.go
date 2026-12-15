@@ -13,6 +13,10 @@ type syntheticGuardedFirewall struct {
 	releases                 int
 }
 
+func (f *syntheticGuardedFirewall) VerifyScope(ctx context.Context, expected NFTSnapshot, marker string) error {
+	return f.Verify(ctx, expected)
+}
+
 func (f *syntheticGuardedFirewall) InstallForwardGuard(ctx context.Context, before NFTSnapshot) (NFTSnapshot, error) {
 	if err := f.Verify(ctx, before); err != nil {
 		return NFTSnapshot{}, err

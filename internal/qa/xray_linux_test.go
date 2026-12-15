@@ -137,7 +137,7 @@ func xrayVLESSRenderConfig(t testing.TB, listenPort int) []byte {
 // package) or Xray's VLESS config parser.
 //
 // NETWORK_REQUIRED: Xray binary must be downloaded from
-// github.com/XTLS/Xray-core/releases. On the duck-dev-01
+// github.com/XTLS/Xray-core/releases. On the duck-lab-a
 // lab, github.com is unreachable. Test will skip when
 // the binary is missing; the test code itself stays
 // committed so a future network-enabled lab can run it.

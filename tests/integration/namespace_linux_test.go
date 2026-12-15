@@ -32,11 +32,12 @@ import (
 // with a context that is cancelled when the test ends.
 func withNetns(t *testing.T, name string, fn func(ctx context.Context) error) {
 	t.Helper()
+	requireDisposableNetwork(t)
 	if _, err := exec.LookPath("ip"); err != nil {
 		t.Skip("ip(8) is not available")
 	}
 	if os.Getuid() != 0 {
-		t.Skip("namespace tests require root; run with sudo")
+		t.Skip("namespace tests require the verified rootless isolation runner")
 	}
 	cleanup := exec.Command("ip", "netns", "del", name)
 	_ = cleanup.Run()

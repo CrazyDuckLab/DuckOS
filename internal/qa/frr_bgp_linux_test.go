@@ -80,7 +80,7 @@ func neighborAs(as int) int {
 // The pathspace (-N) flag is mandatory so that
 // /run/frr/<ns>/<daemon>.vty is used instead of the host
 // /run/frr/<daemon>.vty, which is already bound by the
-// production FRR stack on duck-dev-01. root must be a
+// production FRR stack on duck-lab-a. root must be a
 // member of the frrvty group (added by the QA host setup)
 // so that the vty chown succeeds.
 func startFRRDaemons(t *testing.T, ns, conf, sockDir, pathspace string) (zebraPID, bgpdPID string) {

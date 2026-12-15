@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/netip"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -18,6 +20,35 @@ import (
 // rotation or revoke.
 type KeyResolver interface {
 	Resolve(ctx context.Context, ref KeyRef) ([]byte, error)
+}
+
+// errPreflightRefusal marks an adapter refusal that happened BEFORE any
+// kernel effect: wiring checks, the server lookup, the peer-list read,
+// the merged-set validation, the key resolve. The staged intent that
+// preceded such a refusal is not recovery evidence — the operation
+// provably never started — so the orchestrator clears the journal.
+// Keeping it bricked the whole WG surface: every later mutation was
+// refused with ErrIntentPending until a restart (live witness: the F-16
+// duplicate-key refusal on A left pending.json staged and the delete
+// path returned "an earlier intent is still pending").
+var errPreflightRefusal = errors.New("wireguard preflight refusal")
+
+// preflightRefusal wraps an error without changing its message; the
+// errors.Is chain carries the sentinel for the orchestrator.
+type preflightRefusal struct{ err error }
+
+func (e *preflightRefusal) Error() string { return e.err.Error() }
+func (e *preflightRefusal) Unwrap() error { return e.err }
+func (e *preflightRefusal) Is(target error) bool {
+	return target == errPreflightRefusal
+}
+
+// preflight marks an error as a pre-kernel-effect refusal.
+func preflight(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &preflightRefusal{err}
 }
 
 // KernelAdapter owns the lifetime of a WireGuard tunnel. It is the
@@ -88,6 +119,151 @@ type WGTyper interface {
 	SetConf(ifname string, listenPort int, privateKey []byte, peers []PeerConf) error
 }
 
+// RouteTyper is the optional allowedIPs-route surface of
+// the WG launcher bridge. The launcher grammar carries
+// `ip route add/del/show` under the same ownership
+// journal, so routes the tunnel needs (peer AllowedIPs
+// beyond the interface's own connected prefix) ride the
+// same privileged boundary as every other WG mutation.
+// Implementations without the surface (older launchers,
+// test fakes) keep working: the type assertion below
+// skips route management honestly instead of failing.
+type RouteTyper interface {
+	RouteAdd(ifname, prefix string) error
+	RouteDel(ifname, prefix string) error
+	RouteShow(ifname, prefix string) (string, error)
+	RouteList(ifname string) ([]string, error)
+}
+
+var debugPeerMerge = os.Getenv("DUCKOS_DEBUG_PEER_MERGE") == "1"
+
+// allowedRoutes returns the peer AllowedIP prefixes the host must
+// route into the tunnel, de-duplicated, with prefixes covered by the
+// interface's own connected routes dropped (the kernel already routes
+// the tunnel subnet; the peer's tunnel /32 rides it). The two-VM
+// reboot witness (F-6) drove this: boot reconcile restored the
+// device+peers but not the client-subnet routes, so remote-subnet
+// traffic leaked to the default gateway until the next apply.
+func allowedRoutes(server Server) []string {
+	covered := make([]netip.Prefix, 0, len(server.Addresses))
+	for _, a := range server.Addresses {
+		if p, err := netip.ParsePrefix(a); err == nil {
+			covered = append(covered, p.Masked())
+		}
+	}
+	seen := map[string]bool{}
+	out := []string{}
+	for _, peer := range server.Peers {
+		for _, ip := range peer.AllowedIPs {
+			p, err := netip.ParsePrefix(ip)
+			if err != nil {
+				continue
+			}
+			p = p.Masked()
+			if seen[p.String()] {
+				continue
+			}
+			inside := false
+			for _, c := range covered {
+				// A peer prefix inside the tunnel's own connected
+				// prefix rides the connected route; anything wider
+				// than it (a peer claiming the whole tunnel subnet)
+				// is equally covered.
+				if (c.Contains(p.Addr()) && c.Bits() <= p.Bits()) || (p.Contains(c.Addr()) && p.Bits() <= c.Bits()) {
+					inside = true
+					break
+				}
+			}
+			if inside {
+				continue
+			}
+			seen[p.String()] = true
+			out = append(out, p.String())
+		}
+	}
+	return out
+}
+
+// reconcileRoutes brings the interface's allowedIP routes to the
+// desired set: desired prefixes are added (idempotent — a re-apply
+// that finds the route on this device is a no-op), and owned routes
+// for prefixes no longer covered by any peer are removed, so a peer
+// prefix change or peer removal leaves only DuckOS-owned routes
+// behind and never touches a foreign route.
+func (a *KernelAdapter) reconcileRoutes(ctx context.Context, ifname string, server Server) error {
+	rt, ok := a.Typer.(RouteTyper)
+	if !ok {
+		return nil
+	}
+	desired := map[string]bool{}
+	for _, p := range allowedRoutes(server) {
+		desired[p] = true
+		// The live readback decides idempotency: a route on this
+		// device is a no-op; a route on another device is a conflict
+		// to refuse (never hijack); absence installs it.
+		live, err := rt.RouteShow(ifname, p)
+		if err != nil {
+			return fmt.Errorf("wireguard route readback %s: %w", p, err)
+		}
+		for _, line := range strings.Split(live, "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			if !strings.Contains(line, "dev "+ifname) {
+				return fmt.Errorf("wireguard route %s conflicts with an existing route on another device: %s", p, line)
+			}
+		}
+		if err := rt.RouteAdd(ifname, p); err != nil {
+			return fmt.Errorf("wireguard route add %s: %w", p, err)
+		}
+	}
+	// Stale routes riding the owned device: kernel truth (`ip route
+	// show dev <ifname>`), not a journal — so legacy routes installed
+	// before the journal existed converge too. Only this device's
+	// routes are considered, so a foreign route is never touched; the
+	// removal covers a peer prefix change, a peer removal and an
+	// intent rollback alike. Prefixes covered by the interface's own
+	// addresses are exempt: the kernel's connected route for the
+	// tunnel subnet rides the device and must never be removed
+	// (live witness: deleting it blackholed the tunnel's own
+	// host-to-host traffic).
+	owned, err := rt.RouteList(ifname)
+	if err != nil {
+		return fmt.Errorf("wireguard owned-route readback: %w", err)
+	}
+	for _, stale := range owned {
+		if desired[stale] || coveredByAddresses(stale, server.Addresses) {
+			continue
+		}
+		if err := rt.RouteDel(ifname, stale); err != nil {
+			return fmt.Errorf("wireguard route del %s: %w", stale, err)
+		}
+	}
+	return nil
+}
+
+// coveredByAddresses reports whether the prefix is a subnet of (or
+// equal to) one of the interface's own address prefixes.
+func coveredByAddresses(prefix string, addresses []string) bool {
+	p, err := netip.ParsePrefix(prefix)
+	if err != nil {
+		return false
+	}
+	p = p.Masked()
+	for _, a := range addresses {
+		c, err := netip.ParsePrefix(a)
+		if err != nil {
+			continue
+		}
+		c = c.Masked()
+		if c.Contains(p.Addr()) && c.Bits() <= p.Bits() {
+			return true
+		}
+	}
+	return false
+}
+
 type Filesystem interface {
 	WriteAtomic(ctx context.Context, path string, mode uint32, data []byte) error
 	Remove(ctx context.Context, path string) error
@@ -108,20 +284,20 @@ func (a *KernelAdapter) ApplyServer(ctx context.Context, server Server) error {
 		return a.ApplyServerLauncher(ctx, server)
 	}
 	if err := server.Validate(); err != nil {
-		return err
+		return preflight(err)
 	}
 	if a.Resolver == nil {
-		return errors.New("wireguard kernel adapter requires a key resolver")
+		return preflight(errors.New("wireguard kernel adapter requires a key resolver"))
 	}
 	if a.Runner == nil {
-		return errors.New("wireguard kernel adapter requires a runner")
+		return preflight(errors.New("wireguard kernel adapter requires a runner"))
 	}
 	if a.Files == nil {
-		return errors.New("wireguard kernel adapter requires a filesystem")
+		return preflight(errors.New("wireguard kernel adapter requires a filesystem"))
 	}
 	priv, err := a.Resolver.Resolve(ctx, server.PrivateKeyRef)
 	if err != nil {
-		return fmt.Errorf("wireguard private key: %w", err)
+		return preflight(fmt.Errorf("wireguard private key: %w", err))
 	}
 	defer clearBytes(priv)
 	privB64 := base64.StdEncoding.EncodeToString(priv)
@@ -208,23 +384,23 @@ func (a *KernelAdapter) ApplyServer(ctx context.Context, server Server) error {
 // endpoint. The function never logs key bytes.
 func (a *KernelAdapter) ApplyPeer(ctx context.Context, peer Peer) error {
 	if peer.ServerID == "" {
-		return errors.New("wireguard peer requires a server id")
+		return preflight(errors.New("wireguard peer requires a server id"))
 	}
 	if peer.PublicKey == "" {
-		return errors.New("wireguard peer requires a public key")
+		return preflight(errors.New("wireguard peer requires a public key"))
 	}
 	if a.Resolver == nil {
-		return errors.New("wireguard kernel adapter requires a key resolver")
+		return preflight(errors.New("wireguard kernel adapter requires a key resolver"))
 	}
 	if a.Runner == nil {
-		return errors.New("wireguard kernel adapter requires a runner")
+		return preflight(errors.New("wireguard kernel adapter requires a runner"))
 	}
 	if a.Files == nil {
-		return errors.New("wireguard kernel adapter requires a filesystem")
+		return preflight(errors.New("wireguard kernel adapter requires a filesystem"))
 	}
 	server, err := a.serverLookup(ctx, peer.ServerID)
 	if err != nil {
-		return fmt.Errorf("wireguard server for peer: %w", err)
+		return preflight(fmt.Errorf("wireguard server for peer: %w", err))
 	}
 	// B-011 (BETA.2): when a.Typer is set (production wiring) the agent
 	// holds no capabilities, so the Runner-based wg set below would fail
@@ -236,20 +412,35 @@ func (a *KernelAdapter) ApplyPeer(ctx context.Context, peer Peer) error {
 	if a.Typer != nil {
 		catalogPeers, err := a.Catalog.ListPeers(ctx, server.ID)
 		if err != nil {
-			return fmt.Errorf("wireguard peer list for server: %w", err)
+			return preflight(fmt.Errorf("wireguard peer list for server: %w", err))
 		}
-		peers := make([]Peer, 0, len(catalogPeers)+1)
-		replaced := false
+		// Merge by ID with the UPDATE winning: the in-memory catalog
+		// can carry the same peer id twice (a pre-fix duplication era
+		// or a partial catalog commit — live witness: the merged list
+		// carried the old AND the renamed record, so Server.Validate
+		// refused the peer's own key as a "duplicate" and every edit
+		// bricked the surface). The last occurrence of an id is the
+		// operator's latest intent.
+		byID := make(map[string]Peer, len(catalogPeers)+1)
+		order := make([]string, 0, len(catalogPeers)+1)
 		for _, existing := range catalogPeers {
-			if existing.ID == peer.ID {
-				peers = append(peers, peer)
-				replaced = true
-			} else {
-				peers = append(peers, existing)
+			if _, seen := byID[existing.ID]; !seen {
+				order = append(order, existing.ID)
 			}
+			byID[existing.ID] = existing
 		}
-		if !replaced {
-			peers = append(peers, peer)
+		if _, seen := byID[peer.ID]; !seen {
+			order = append(order, peer.ID)
+		}
+		byID[peer.ID] = peer
+		peers := make([]Peer, 0, len(order))
+		for _, id := range order {
+			peers = append(peers, byID[id])
+		}
+		if debugPeerMerge {
+			for _, p := range peers {
+				log.Printf("peer-merge: %s id=%s key=%.12s", p.Name, p.ID[:8], p.PublicKey)
+			}
 		}
 		server.Peers = peers
 		return a.ApplyServerLauncher(ctx, server)
@@ -267,7 +458,7 @@ func (a *KernelAdapter) ApplyPeer(ctx context.Context, peer Peer) error {
 	if peer.PresharedKeyRef != nil {
 		psk, err := a.Resolver.Resolve(ctx, *peer.PresharedKeyRef)
 		if err != nil {
-			return fmt.Errorf("wireguard preshared key: %w", err)
+			return preflight(fmt.Errorf("wireguard preshared key: %w", err))
 		}
 		defer clearBytes(psk)
 		pskB64 := base64.StdEncoding.EncodeToString(psk)
@@ -289,24 +480,80 @@ func (a *KernelAdapter) ApplyPeer(ctx context.Context, peer Peer) error {
 // RemovePeer removes a single peer from the live
 // interface. The catalog is the only durable source of
 // truth; the kernel is best-effort.
+//
+// B-005/BETA.2: with the Typer set (production) the removal goes
+// through the launcher as a full server apply of the merged peer set
+// MINUS the removed peer — the agent holds no capabilities, so a direct
+// \`wg set ... remove\` via the Runner path fails with EPERM (live
+// witness: every peer delete staged an intent and left the WG surface
+// blocked; RemoveServer already dispatches the same way). The merge
+// dedupes by id (see ApplyPeer) and reconcileRoutes removes the
+// removed peer's owned allowedIPs routes.
 func (a *KernelAdapter) RemovePeer(ctx context.Context, peer Peer) error {
 	if peer.ServerID == "" || peer.PublicKey == "" {
-		return errors.New("wireguard peer remove requires server id and public key")
-	}
-	if a.Runner == nil {
-		return errors.New("wireguard kernel adapter requires a runner")
+		return preflight(errors.New("wireguard peer remove requires server id and public key"))
 	}
 	if a.Files == nil {
-		return errors.New("wireguard kernel adapter requires a filesystem")
+		return preflight(errors.New("wireguard kernel adapter requires a filesystem"))
 	}
 	server, err := a.serverLookup(ctx, peer.ServerID)
 	if err != nil {
-		return fmt.Errorf("wireguard server for peer remove: %w", err)
+		return preflight(fmt.Errorf("wireguard server for peer remove: %w", err))
+	}
+	if a.Typer != nil {
+		catalogPeers, err := a.Catalog.ListPeers(ctx, server.ID)
+		if err != nil {
+			return preflight(fmt.Errorf("wireguard peer list for server: %w", err))
+		}
+		// The merged peer set carries the catalog's OTHER peers — the
+		// removed peer's kernel record may already be gone (a partial
+		// effect before the interruption) and the SetConf is idempotent
+		// about it either way.
+		peers := make([]Peer, 0, len(catalogPeers))
+		for _, existing := range catalogPeers {
+			if existing.ID == peer.ID {
+				continue
+			}
+			peers = append(peers, existing)
+		}
+		server.Peers = peers
+		return a.ApplyServerLauncher(ctx, server)
+	}
+	if a.Runner == nil {
+		return errors.New("wireguard kernel adapter requires a runner")
 	}
 	if _, err := a.Runner.Run(ctx, []string{"__wg__", "set", server.Interface, "peer", peer.PublicKey, "remove"}); err != nil && !isNoPeer(err) {
 		return fmt.Errorf("remove wireguard peer: %w", err)
 	}
 	return a.refreshPersistedConfig(ctx, server)
+}
+
+var adapterCatalogReadFailure = errors.New("wireguard undo: catalog read failed")
+
+// RemovePeerForUndo is the recovery-path remove: it tolerates a
+// missing target server (the mutation provably had no kernel effect)
+// and a missing peer (already absent). The boot recovery uses it to
+// clear an interrupted create whose server never existed here.
+func (a *KernelAdapter) RemovePeerForUndo(ctx context.Context, peer Peer) error {
+	if a.Catalog == nil {
+		// The dependency is not wired: the boot recovery refuses the
+		// mutation before any effect, so the intent clears safely —
+		// the same contract as the absent server below.
+		return nil
+	}
+	if _, err := a.Catalog.Server(ctx, peer.ServerID); err != nil {
+		if errors.Is(err, ErrServerNotFound) {
+			// Provably absent: the original mutation had no kernel
+			// effect (the serverLookup refuses before any mutation).
+			return nil
+		}
+		// A read failure, decode failure or unavailable storage is
+		// UNKNOWN state — the undo must fail and the intent stay
+		// staged (recovery-required) until the operator resolves the
+		// cause (live audit: TestAuditUndoPreservesCatalogReadError).
+		return fmt.Errorf("%w: catalog read for %s failed: %w", adapterCatalogReadFailure, peer.ServerID, err)
+	}
+	return a.RemovePeer(ctx, peer)
 }
 
 // serverLookup is the narrow contract the adapter uses to
@@ -384,20 +631,22 @@ func (a *KernelAdapter) RemoveServer(ctx context.Context, server Server) error {
 // a.Typer and call ApplyServerLauncher.
 func (a *KernelAdapter) ApplyServerLauncher(ctx context.Context, server Server) error {
 	if a.Typer == nil {
-		return errors.New("wireguard launcher path requires a Typer")
+		return preflight(errors.New("wireguard launcher path requires a Typer"))
 	}
 	if a.Resolver == nil {
-		return errors.New("wireguard launcher path requires a key resolver")
+		return preflight(errors.New("wireguard launcher path requires a key resolver"))
 	}
 	if a.Files == nil {
-		return errors.New("wireguard launcher path requires a filesystem")
+		return preflight(errors.New("wireguard launcher path requires a filesystem"))
 	}
 	if err := server.Validate(); err != nil {
-		return err
+		// Preflight: the merged-set validation happens before any kernel
+		// effect, so the orchestrator can clear the staged intent.
+		return preflight(err)
 	}
 	priv, err := a.Resolver.Resolve(ctx, server.PrivateKeyRef)
 	if err != nil {
-		return fmt.Errorf("wireguard private key: %w", err)
+		return preflight(fmt.Errorf("wireguard private key: %w", err))
 	}
 	defer clearBytes(priv)
 	// 1. Bring the link up. The launcher creates the
@@ -424,6 +673,14 @@ func (a *KernelAdapter) ApplyServerLauncher(ctx context.Context, server Server) 
 	if err := a.Typer.LinkUp(server.Interface); err != nil {
 		return fmt.Errorf("raise wireguard link: %w", err)
 	}
+	// 2b. Route the peer subnets (F-6): the peer AllowedIPs beyond the
+	//     tunnel's own connected prefix ride owned routes through the
+	//     launcher, so client-subnet traffic reaches the tunnel at
+	//     apply time AND at boot reconcile (the reconcile path calls
+	//     this same method).
+	if err := a.reconcileRoutes(ctx, server.Interface, server); err != nil {
+		return err
+	}
 	// 3. Persist the rendered configuration. Private key
 	//    is intentionally omitted from the export (the
 	//    diagnostic API never sees it).
@@ -441,10 +698,10 @@ func (a *KernelAdapter) ApplyServerLauncher(ctx context.Context, server Server) 
 // only for DuckOS-owned interfaces.
 func (a *KernelAdapter) RemoveServerLauncher(ctx context.Context, server Server) error {
 	if a.Typer == nil {
-		return errors.New("wireguard launcher path requires a Typer")
+		return preflight(errors.New("wireguard launcher path requires a Typer"))
 	}
 	if a.Files == nil {
-		return errors.New("wireguard launcher path requires a filesystem")
+		return preflight(errors.New("wireguard launcher path requires a filesystem"))
 	}
 	if err := a.Typer.LinkDel(server.Interface); err != nil && !isNoDevice(err) {
 		return fmt.Errorf("remove wireguard link: %w", err)

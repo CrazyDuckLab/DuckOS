@@ -83,6 +83,11 @@ func RegisterAllWithRealSourcesAndLinuxSource(e *engine.Engine, wgCatalog *wireg
 	e.RegisterObjectLister(linuxOSPFAreaLister(linuxSrc))
 	e.RegisterObjectLister(linuxISISAreaLister(linuxSrc))
 	e.RegisterObjectLister(linuxRouteMapLister(linuxSrc))
+	e.RegisterObjectLister(linuxRoutingVRFLister(linuxSrc))
+	e.RegisterObjectLister(linuxRoutingBFDLister(linuxSrc))
+	e.RegisterObjectLister(linuxRoutingRPKILister(linuxSrc))
+	e.RegisterObjectLister(linuxRoutingPIMLister(linuxSrc))
+	e.RegisterObjectLister(linuxRoutingVRRPLister(linuxSrc))
 	// DV01 source-backed listers for the WireGuard / Xray
 	// CRUD kinds. The catalog lister reads the durable
 	// file-backed catalog; with a nil catalog the lister
@@ -118,6 +123,11 @@ var SupportedKinds = []string{
 	"ospf.area",
 	"isis.area",
 	"route.map",
+	"routing.vrf",
+	"routing.bfd",
+	"routing.rpki",
+	"routing.pim",
+	"routing.vrrp",
 }
 
 // unsupportedLister is kept as the explicit placeholder for
@@ -162,6 +172,21 @@ func linuxDHCPSubnetLister(src LinuxSource) engine.ObjectLister {
 func linuxBGPPeerLister(src LinuxSource) engine.ObjectLister { return NewBGPPeerListerWithSource(src) }
 func linuxOSPFAreaLister(src LinuxSource) engine.ObjectLister {
 	return NewOSPFAreaListerWithSource(src)
+}
+func linuxRoutingVRFLister(src LinuxSource) engine.ObjectLister {
+	return NewRoutingVRFListerWithSource(src)
+}
+func linuxRoutingBFDLister(src LinuxSource) engine.ObjectLister {
+	return NewRoutingBFDListerWithSource(src)
+}
+func linuxRoutingRPKILister(src LinuxSource) engine.ObjectLister {
+	return NewRoutingRPKIListerWithSource(src)
+}
+func linuxRoutingPIMLister(src LinuxSource) engine.ObjectLister {
+	return NewRoutingPIMListerWithSource(src)
+}
+func linuxRoutingVRRPLister(src LinuxSource) engine.ObjectLister {
+	return NewRoutingVRRPListerWithSource(src)
 }
 func linuxISISAreaLister(src LinuxSource) engine.ObjectLister {
 	return NewISISAreaListerWithSource(src)

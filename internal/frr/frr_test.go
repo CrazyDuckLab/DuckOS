@@ -152,3 +152,36 @@ func formatUint(h uint64) string {
 	}
 	return string(buf[i:])
 }
+
+// TestRenderBGPEBGPPolicyNo: the eBGP policy knob renders the FRR 10.x
+// toggle inside the router stanza. Without it, FRR's default
+// ebgp-requires-policy silently discards every update to/from a
+// policy-less eBGP neighbor — the session shows Established while zero
+// prefixes flow (live witness: the A/B pair over WG showed "(Policy)"
+// in State/PfxRcd on both ends).
+func TestRenderBGPEBGPPolicyNo(t *testing.T) {
+	s := BGPSession{
+		Name:         "ab-pair",
+		LocalAS:      65100,
+		RouterID:     "10.99.0.1",
+		IPv4Unicast:  true,
+		EBGPPolicyNo: true,
+		Networks:     []Network{{Prefix: "10.55.1.0/24"}},
+		Neighbors:    []Neighbor{{Address: "10.99.0.2", RemoteAS: 65200}},
+	}
+	if err := s.Valid(); err != nil {
+		t.Fatalf("session with the knob must stay valid: %v", err)
+	}
+	var sb strings.Builder
+	renderBGP(&sb, s)
+	out := sb.String()
+	if !strings.Contains(out, " no bgp ebgp-requires-policy\n") {
+		t.Fatalf("the knob must render the no-form, got:\n%s", out)
+	}
+	var off strings.Builder
+	s.EBGPPolicyNo = false
+	renderBGP(&off, s)
+	if strings.Contains(off.String(), "ebgp-requires-policy") {
+		t.Fatalf("the knob must not render when unset, got:\n%s", off.String())
+	}
+}

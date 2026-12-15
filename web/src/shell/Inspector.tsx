@@ -19,6 +19,7 @@
  */
 import { Fragment, useContext, useMemo, useState } from "react";
 import { type Messages, t } from "../i18n/messages";
+import { pageName, pageQuestion } from "../i18n/page-strings";
 import { type PageMeta } from "../pages/registry";
 import { lookupEntry } from "../help/index";
 import { PAGES_BY_ID, PAGES_BY_ROUTE } from "../pages/registry";
@@ -34,6 +35,7 @@ export function Inspector({
   onClose: () => void;
 }) {
   const { state, dispatch } = useContext(PrefsContext)!;
+  const locale = state.locale;
   // A selection only counts if it came from the page we're currently on —
   // stale selections from previous pages would mislead the operator.
   const objectPanel =
@@ -47,7 +49,7 @@ export function Inspector({
   const cli = useMemo(
     () =>
       [
-        `# Duck CLI — ${page.name}`,
+        `# Duck CLI — ${pageName(locale, page)}`,
         `duck os ${page.id.toLowerCase()} show`,
         `duck os ${page.id.toLowerCase()} diff`,
         `duck os ${page.id.toLowerCase()} apply --confirm`,
@@ -137,7 +139,8 @@ export function Inspector({
             className="v1-subtle v1-fs-xs"
             style={{ marginTop: "var(--v1-s2)" }}
           >
-            Selected on <strong>{page.name}</strong> · page reference below.
+            Selected on <strong>{pageName(locale, page)}</strong> · page
+            reference below.
           </p>
         </div>
       )}
@@ -148,7 +151,9 @@ export function Inspector({
 
       <div className="inspector-block">
         <h3>{t(bundle, "shell.question")}</h3>
-        <p style={{ marginTop: "var(--v1-s2)" }}>{page.question}</p>
+        <p style={{ marginTop: "var(--v1-s2)" }}>
+          {pageQuestion(locale, page)}
+        </p>
       </div>
 
       <div className="inspector-block">

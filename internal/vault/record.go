@@ -33,7 +33,7 @@ func (r Reference) valid() bool {
 		return false
 	}
 	switch r.Purpose {
-	case "wireguard-private", "wireguard-preshared", "subscription-token", "xray-credential", "netbird-setup", "tls-private",
+	case "wifi-ap", "wireguard-private", "wireguard-preshared", "subscription-token", "xray-credential", "netbird-setup", "tls-private",
 		// BETA.2 P065 typed vault binding for Xray TLS / REALITY.
 		// "tls-certificate" carries a PEM-encoded X.509 certificate
 		// for Xray Server.TLSCertRef. Distinct from "tls-private"

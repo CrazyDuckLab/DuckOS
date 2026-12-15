@@ -195,6 +195,7 @@ export interface UPnPMapping {
   id: string;
   networkRef: string;
   protocol: UPnPProtocol;
+  transport?: "tcp" | "udp";
   clientIp: string;
   externalPort: number;
   internalPort: number;
@@ -211,10 +212,41 @@ export interface UPnPStats {
   stopped: boolean;
 }
 
+export interface UPnPFrontendsStatus {
+  running: boolean;
+  ifaces?: string[];
+  networks?: string[];
+}
+
+export interface UPnPFrontendsCounters {
+  running: boolean;
+  startedAt?: string;
+  boundIfaces?: string[];
+  externalIpv4?: string;
+  requestsTotal: number;
+  requestsDenied: number;
+  mappingsCreated: number;
+}
+
+export interface UPnPRejection {
+  at: string;
+  protocol: string;
+  clientIp: string;
+  networkRef?: string;
+  reason: string;
+}
+
+export interface UPnPFrontends {
+  status: UPnPFrontendsStatus;
+  counters: UPnPFrontendsCounters;
+  rejections: UPnPRejection[];
+}
+
 export interface UPnPState {
   stats: UPnPStats;
   networks: UPnPNetwork[];
   mappings: UPnPMapping[];
+  frontends?: UPnPFrontends;
 }
 
 export interface WakeResult {
@@ -319,6 +351,457 @@ export async function revokeUPnPMapping(
     throw new APIError(
       response.status,
       `UPnP revoke failed (HTTP ${response.status}).`,
+    );
+  }
+}
+
+// DHCP lease observation (beta.4): read-only view of what
+// the DHCP server actually persists. The API may be missing
+// (older agent) — callers fall back to the derived view.
+export interface DhcpLeaseRow {
+  mac: string;
+  ip: string;
+  hostname?: string;
+  expiry: number;
+}
+
+export interface DhcpLeases {
+  leases: DhcpLeaseRow[];
+  source: string;
+  observedAt: string;
+  error?: string;
+}
+
+export async function listDhcpLeases(
+  token: string,
+  signal: AbortSignal,
+): Promise<DhcpLeases> {
+  const response = await fetch("/api/v1/dhcp/leases", {
+    headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+    cache: "no-store",
+    credentials: "omit",
+    signal,
+  });
+  if (!response.ok) {
+    throw new APIError(
+      response.status,
+      `DHCP leases failed (HTTP ${response.status}).`,
+    );
+  }
+  return (await response.json()) as DhcpLeases;
+}
+
+// WAN management (beta.4): staged provider configuration, kernel
+// observation, and journal-first Safe Apply (PPPoE / plain L2TP
+// included). Passwords are one-shot: the backend seals them into the
+// vault and only references persist.
+export interface WanProvider {
+  id: string;
+  name: string;
+  link: string;
+  mode: "dhcp" | "static" | "pppoe" | "l2tp";
+  mac?: { source: string; address?: string };
+  mtu?: {
+    mtu?: number;
+    mru?: number;
+    mssClamp?: boolean;
+    mssClampPMTU?: boolean;
+  };
+  enabled: boolean;
+  static?: { address: string; gateway?: string; dnsServers?: string[] };
+  pppoe?: {
+    username: string;
+    passwordRef: string;
+    serviceName?: string;
+    acName?: string;
+    keepalive?: number;
+  };
+  l2tp?: {
+    server: string;
+    username: string;
+    passwordRef: string;
+    keepalive?: number;
+  };
+}
+
+export interface WanProvidersDoc {
+  providers: WanProvider[];
+  applied: boolean;
+  note?: string;
+  observedAt: string;
+}
+
+export interface WanObservation {
+  link: string;
+  up: boolean;
+  mtu: number;
+  hardware?: string;
+  ipv4?: string[];
+  ipv6?: string[];
+  defaultRouteV4?: string;
+  observedAt: string;
+}
+
+export interface WanStatusDoc {
+  observations: WanObservation[];
+  observedAt: string;
+}
+
+export interface WanDiagnosticsDoc {
+  provider: WanProvider;
+  device?: string;
+  units?: Record<string, string>;
+  observation?: WanObservation;
+  observedAt: string;
+}
+
+async function wanWrite(
+  token: string,
+  method: "PUT" | "POST" | "DELETE",
+  path: string,
+  body: unknown,
+  what: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const response = await fetch(`/api/v1/wan/${path}`, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    cache: "no-store",
+    credentials: "omit",
+    signal,
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new APIError(
+      response.status,
+      `${what} failed (HTTP ${response.status}). ${detail}`,
+    );
+  }
+}
+
+export async function stageWanProvider(
+  token: string,
+  provider: WanProvider,
+  password: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const body: Record<string, unknown> = { provider };
+  if (password !== "") {
+    body.password = password;
+  }
+  await wanWrite(
+    token,
+    "PUT",
+    `providers/${encodeURIComponent(provider.id)}`,
+    body,
+    "WAN stage",
+    signal,
+  );
+}
+
+export async function removeWanProvider(
+  token: string,
+  id: string,
+  signal: AbortSignal,
+): Promise<void> {
+  await wanWrite(
+    token,
+    "DELETE",
+    `providers/${encodeURIComponent(id)}`,
+    undefined,
+    "WAN remove",
+    signal,
+  );
+}
+
+export async function applyWanProvider(
+  token: string,
+  id: string,
+  signal: AbortSignal,
+): Promise<{ transactionId?: string; phase?: string }> {
+  const response = await fetch("/api/v1/wan/apply", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ id }),
+    cache: "no-store",
+    credentials: "omit",
+    signal,
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new APIError(
+      response.status,
+      `WAN apply failed (HTTP ${response.status}). ${detail}`,
+    );
+  }
+  return (await response.json()) as { transactionId?: string; phase?: string };
+}
+
+export async function wanTxControl(
+  token: string,
+  action: "confirm" | "rollback",
+  transactionId: string,
+  signal: AbortSignal,
+): Promise<void> {
+  await wanWrite(
+    token,
+    "POST",
+    action,
+    { transactionId },
+    `WAN ${action}`,
+    signal,
+  );
+}
+
+export async function diagnoseWanProvider(
+  token: string,
+  id: string,
+  signal: AbortSignal,
+): Promise<WanDiagnosticsDoc> {
+  const response = await fetch(
+    `/api/v1/wan/providers/${encodeURIComponent(id)}/diagnostics`,
+    {
+      headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+      cache: "no-store",
+      credentials: "omit",
+      signal,
+    },
+  );
+  if (!response.ok) {
+    throw new APIError(
+      response.status,
+      `WAN diagnostics failed (HTTP ${response.status}).`,
+    );
+  }
+  return (await response.json()) as WanDiagnosticsDoc;
+}
+
+export async function listWanProviders(
+  token: string,
+  signal: AbortSignal,
+): Promise<WanProvidersDoc> {
+  const response = await fetch("/api/v1/wan/providers", {
+    headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+    cache: "no-store",
+    credentials: "omit",
+    signal,
+  });
+  if (!response.ok) {
+    throw new APIError(
+      response.status,
+      `WAN providers failed (HTTP ${response.status}).`,
+    );
+  }
+  return (await response.json()) as WanProvidersDoc;
+}
+
+export async function fetchWanStatus(
+  token: string,
+  signal: AbortSignal,
+): Promise<WanStatusDoc> {
+  const response = await fetch("/api/v1/wan/status", {
+    headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+    cache: "no-store",
+    credentials: "omit",
+    signal,
+  });
+  if (!response.ok) {
+    throw new APIError(
+      response.status,
+      `WAN status failed (HTTP ${response.status}).`,
+    );
+  }
+  return (await response.json()) as WanStatusDoc;
+}
+
+// Firewall management (beta.4): typed rule CRUD on the
+// exclusively-owned inet duckos_fw table (forward rules
+// only), plus the read-only kernel snapshot.
+export interface FirewallRule {
+  id: string;
+  enabled: boolean;
+  action: "accept" | "drop" | "reject";
+  direction: "forward";
+  protocol: "tcp" | "udp" | "any";
+  srcPrefix?: string;
+  dstPrefix?: string;
+  dstPort?: number;
+  inIface?: string;
+  outIface?: string;
+  comment?: string;
+}
+
+export interface FirewallTxJob {
+  transactionId?: string;
+  phase?: string;
+}
+
+export interface FirewallRulesConfig {
+  rules: FirewallRule[];
+  store?: string;
+  revision?: string;
+  transaction?: FirewallTxJob;
+  confirmWindow?: number;
+  observedAt: string;
+}
+
+export async function firewallTxControl(
+  token: string,
+  action: "confirm" | "rollback",
+  transactionId: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const response = await fetch(`/api/v1/firewall/rules/${action}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ transactionId }),
+    cache: "no-store",
+    credentials: "omit",
+    signal,
+  });
+  if (!response.ok) {
+    throw new APIError(
+      response.status,
+      `Firewall ${action} failed (HTTP ${response.status}).`,
+    );
+  }
+}
+
+export interface FirewallObservedSnapshot {
+  objects: unknown[];
+  empty: boolean;
+  observedAt: string;
+  error?: string;
+}
+
+export async function listFirewallRules(
+  token: string,
+  signal: AbortSignal,
+): Promise<FirewallRulesConfig> {
+  const response = await fetch("/api/v1/firewall/rules", {
+    headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+    cache: "no-store",
+    credentials: "omit",
+    signal,
+  });
+  if (!response.ok) {
+    throw new APIError(
+      response.status,
+      `Firewall rules failed (HTTP ${response.status}).`,
+    );
+  }
+  return (await response.json()) as FirewallRulesConfig;
+}
+
+export async function listFirewallObserved(
+  token: string,
+  signal: AbortSignal,
+): Promise<FirewallObservedSnapshot> {
+  const response = await fetch("/api/v1/firewall/rules/observed", {
+    headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+    cache: "no-store",
+    credentials: "omit",
+    signal,
+  });
+  if (!response.ok) {
+    throw new APIError(
+      response.status,
+      `Firewall observation failed (HTTP ${response.status}).`,
+    );
+  }
+  return (await response.json()) as FirewallObservedSnapshot;
+}
+
+export async function putFirewallRule(
+  token: string,
+  rule: FirewallRule,
+  signal: AbortSignal,
+): Promise<void> {
+  const response = await fetch(
+    `/api/v1/firewall/rules/${encodeURIComponent(rule.id)}`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ rule }),
+      cache: "no-store",
+      credentials: "omit",
+      signal,
+    },
+  );
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new APIError(
+      response.status,
+      `Firewall rule apply failed (HTTP ${response.status}). ${detail}`,
+    );
+  }
+}
+
+export async function deleteFirewallRule(
+  token: string,
+  id: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const response = await fetch(
+    `/api/v1/firewall/rules/${encodeURIComponent(id)}`,
+    {
+      method: "DELETE",
+      headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+      cache: "no-store",
+      credentials: "omit",
+      signal,
+    },
+  );
+  if (!response.ok) {
+    throw new APIError(
+      response.status,
+      `Firewall rule delete failed (HTTP ${response.status}).`,
+    );
+  }
+}
+
+export async function setFirewallRuleEnabled(
+  token: string,
+  id: string,
+  enabled: boolean,
+  signal: AbortSignal,
+): Promise<void> {
+  const response = await fetch(
+    `/api/v1/firewall/rules/${encodeURIComponent(id)}/enabled`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ enabled }),
+      cache: "no-store",
+      credentials: "omit",
+      signal,
+    },
+  );
+  if (!response.ok) {
+    throw new APIError(
+      response.status,
+      `Firewall rule update failed (HTTP ${response.status}).`,
     );
   }
 }

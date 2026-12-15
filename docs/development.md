@@ -1,6 +1,6 @@
 # DuckOS development workflow
 
-Status: beta.2 source and Linux qualification workflow
+Status: beta.3 release preparation and Linux qualification workflow
 Last updated: 2026-10-13
 
 This document defines local builds and how exact source revisions move from
@@ -26,14 +26,14 @@ either source.
 |---|---|---|---|
 | Apple Silicon Mac | Primary editing, review, local tooling, and orchestration host | Work in the local Git checkout; run repository-owned local checks once they exist | DuckOS Linux runtime or proof of Debian networking behavior |
 | GitHub `CrazyDuckLab/DuckOS` | Canonical collaboration and committed-code transport | Receive reviewed commits/branches; identify exact revisions supplied to targets | Runtime canonical router configuration or a release merely because a commit exists |
-| `duck-dev-01` Linux host | Future build/test target | Later obtain an exact committed revision from GitHub under a documented test procedure | Remote development workspace, source of uncommitted changes, or current installation target |
+| `duck-lab-a` Linux host | Future build/test target | Later obtain an exact committed revision from GitHub under a documented test procedure | Remote development workspace, source of uncommitted changes, or current installation target |
 
 Remote SSH is not used for DuckOS development. Do not use `rsync`, SCP, shared
-folders, editor Remote SSH, or manual copy/paste to make `duck-dev-01` differ
+folders, editor Remote SSH, or manual copy/paste to make `duck-lab-a` differ
 from a GitHub commit and then treat the result as evidence.
 
 During repository bootstrap, **do not install, provision, configure, or
-otherwise modify `duck-dev-01`**. Target access, isolation, dependency
+otherwise modify `duck-lab-a`**. Target access, isolation, dependency
 installation, build execution, and result collection belong to a later stage
 and require an explicit procedure. This restriction does not weaken the future
 requirement for real Linux and native-architecture testing.
@@ -86,7 +86,7 @@ Run the complete `make check` suite on Linux: several packages and tests require
 Linux kernel interfaces. macOS supports editing, frontend/installer checks and
 cross-builds; `GOOS=linux go vet ./...` provides cross-target static analysis,
 not native runtime evidence. Do not treat clean-host witness refusals on an
-installed target as passes. See [current qualification](qualification-beta2.md).
+installed target as passes. See [current qualification](qualification-beta3-final.md).
 
 `bash scripts/bootstrap.sh` downloads SHA-256-pinned Go 1.27.1 and Node 24.20.0
 into ignored `.tools/`. It supports macOS and Linux amd64/arm64, requires curl,
@@ -109,6 +109,9 @@ integrity; no Go module dependencies are currently needed. Toolchain archives
 and checksum provenance are in `scripts/bootstrap.sh`. Dependency review uses
 `npm --prefix web audit`; this is separate from release security qualification.
 
+See the [release identity contract](release-identity.md): API/Agent embed identity;
+helpers are identified by artifact metadata and verified per-file checksums.
+
 Each payload includes binaries, static UI, installer, unit templates, VERSION,
 BUILD-INFO.json, and a complete SHA256SUMS inventory. Metadata identifies commit,
 dirty state, tools and target. Internal versions `1.0.0-dev.<commit>[.dirty]`
@@ -116,6 +119,14 @@ are build identifiers, never public release tags. Build outputs are ignored;
 prior local output is preserved under `dist/.previous-*` for inspection.
 The same clean commit/toolchain produces deterministic payload bytes; archive
 timestamp normalization and signed release provenance remain future work.
+
+Official release builds stamp a public identity via
+`DUCKOS_RELEASE_VERSION` (see `scripts/version.sh`): the value must be a
+semver tag (`vMAJOR.MINOR.PATCH[-PRERELEASE]`, e.g. `v0.1.0-beta.3`), the
+working tree must be clean, and a git tag of that name must exist and point
+at exactly the source commit being built — a mismatched or missing tag fails
+the build, so a release version can never describe sources it was not
+produced from. Development builds are unchanged when the variable is unset.
 
 The API can run on Mac against an absent Agent to verify liveness and failure
 UX; the Linux Agent refuses non-Linux execution. Tests use explicitly synthetic
@@ -128,7 +139,7 @@ clean SHA for a deployable payload. No uncommitted tree is target evidence.
 
 ## Linux build/test target contract
 
-When a later roadmap gate authorizes `duck-dev-01`, each run must begin from a
+When a later roadmap gate authorizes `duck-lab-a`, each run must begin from a
 GitHub-visible immutable commit (or an artifact traceable to it). The procedure
 must record:
 

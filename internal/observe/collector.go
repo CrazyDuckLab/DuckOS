@@ -15,7 +15,26 @@ import (
 const maxFileBytes = 128 << 10
 const maxCommandBytes = 1 << 20
 
-type Collector struct{ Environment string }
+type Collector struct {
+	Environment string
+	// ReadManagedNFT is the existing launcher's bounded read of DuckOS-owned
+	// tables. The unprivileged agent cannot read the kernel ruleset directly.
+	ReadManagedNFT func() ([]byte, error)
+}
+
+func (c *Collector) observeNFT(ctx context.Context, o *model.Overview) {
+	o.NFTables = model.NFTables{Status: "unavailable"}
+	if ctx.Err() == nil && c.ReadManagedNFT != nil {
+		data, err := c.ReadManagedNFT()
+		if err == nil && len(data) <= maxCommandBytes && ctx.Err() == nil {
+			if nft, err := parseNFT(data); err == nil {
+				o.NFTables = nft
+				return
+			}
+		}
+	}
+	issue(o, "nftables", "nftables_unavailable", "DuckOS nftables rules could not be observed.")
+}
 
 func readBounded(path string) ([]byte, error) {
 	f, err := os.Open(path)

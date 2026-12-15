@@ -325,7 +325,7 @@ function StateView({ state, locale }: { state: ProbeState; locale: Locale }) {
       <p className="v4-mute">
         <span className="v4-pill" data-kind="muted">
           {t("speedlab.stateIdle")}
-        </span>
+        </span>{" "}
         {t("speedlab.emptyState")}
       </p>
     );

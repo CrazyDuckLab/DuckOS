@@ -52,6 +52,15 @@ func TestBackupHost_List(t *testing.T) {
 	}
 }
 
+func TestUnifiedMissingBackupCatalogIsUnavailable(t *testing.T) {
+	h := NewBackupHost(nil)
+	rec := httptest.NewRecorder()
+	h.ServeBackup(rec, httptest.NewRequest(http.MethodGet, BackupPath, nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("missing catalog must not look empty: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestBackupHost_Plan(t *testing.T) {
 	obs := &fakeBackupObs{plan: RestorePlanSummary{
 		BackupID:         "b1",
@@ -110,16 +119,13 @@ func TestBackupHost_ObserverErrorYields503(t *testing.T) {
 	}
 }
 
-func TestBackupHost_NilObserverYieldsEmptyList(t *testing.T) {
+func TestBackupHost_NilObserverReportsUnavailable(t *testing.T) {
 	h := NewBackupHost(nil)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, BackupPath, nil)
 	h.ServeBackup(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d", rec.Code)
-	}
-	if !strings.Contains(rec.Body.String(), `"backups":[]`) {
-		t.Fatalf("nil observer must yield empty list, got %s", rec.Body.String())
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("nil catalog must report unavailable, got %d %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -128,7 +134,7 @@ func TestBackupHost_NoObserverFallsBackToStub(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, BackupPath, nil)
 	h.serveBackup(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("missing observer must yield 200 via stub, got %d", rec.Code)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("missing observer must report unavailable, got %d", rec.Code)
 	}
 }

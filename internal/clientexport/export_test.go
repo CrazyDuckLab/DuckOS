@@ -127,14 +127,14 @@ func TestExportServiceAuthenticatesBeforeResolutionAndAuditsWithoutPayload(t *te
 	if _, err := auth.Enroll("owner", password); err != nil {
 		t.Fatal(err)
 	}
-	owner, _, err := auth.Login("owner", password)
+	owner, _, err := auth.Login("owner", password, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := auth.CreateUser(owner, "reader", password, identity.ReadOnly); err != nil {
 		t.Fatal(err)
 	}
-	reader, _, err := auth.Login("reader", password)
+	reader, _, err := auth.Login("reader", password, "")
 	if err != nil {
 		t.Fatal(err)
 	}

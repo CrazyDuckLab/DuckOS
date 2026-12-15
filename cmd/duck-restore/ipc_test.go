@@ -39,6 +39,7 @@ func TestH09UnauthorizedRestorePeerHelper(t *testing.T) {
 }
 
 func TestH09RestoreRejectsUnauthorizedPeer(t *testing.T) {
+	requireInitialUserNamespace(t)
 	if os.Geteuid() != 0 {
 		t.Skip("requires root only to create unprivileged peer")
 	}

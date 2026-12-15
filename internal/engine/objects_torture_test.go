@@ -16,7 +16,7 @@ type stubLister struct {
 }
 
 func (s *stubLister) Kind() string { return s.kind }
-func (s *stubLister) List(ctx context.Context, params object.CollectionParams) (object.Collection, error) {
+func (s *stubLister) List(ctx context.Context, token string, params object.CollectionParams) (object.Collection, error) {
 	limit := params.Limit
 	if limit <= 0 || limit > len(s.rows) {
 		limit = len(s.rows)
@@ -47,7 +47,7 @@ func TestG06_ObjectListWired(t *testing.T) {
 			UpdatedAt:    &now,
 		}},
 	})
-	col, err := e.ObjectList(context.Background(), "firewall.rule",
+	col, err := e.ObjectList(context.Background(), "", "firewall.rule",
 		object.CollectionParams{Limit: 10})
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +69,7 @@ func TestG06_ObjectListWired(t *testing.T) {
 func TestG06_ObjectListUnknownKindHonest(t *testing.T) {
 	e := &Engine{}
 	e.objectListers = map[string]ObjectLister{}
-	col, err := e.ObjectList(context.Background(), "no.such.kind",
+	col, err := e.ObjectList(context.Background(), "", "no.such.kind",
 		object.CollectionParams{Limit: 10})
 	if err != nil {
 		t.Fatal(err)
@@ -92,7 +92,7 @@ func TestG06_ObjectListEnvelopeJSON(t *testing.T) {
 	e := &Engine{}
 	e.objectListers = map[string]ObjectLister{}
 	e.RegisterObjectLister(&stubLister{kind: "k", rows: nil})
-	col, _ := e.ObjectList(context.Background(), "k", object.CollectionParams{Limit: 5})
+	col, _ := e.ObjectList(context.Background(), "", "k", object.CollectionParams{Limit: 5})
 	js, _ := json.Marshal(col)
 	for _, key := range []string{`"snapshotId":`, `"total":`, `"complete":`, `"items":`} {
 		if !contains(string(js), key) {
@@ -113,7 +113,7 @@ func TestG06_ObjectListLimitClamp(t *testing.T) {
 		rows[i] = object.ViewObject{Ref: object.ObjectRef{Kind: "k", ID: stringerInt(i)}}
 	}
 	e.RegisterObjectLister(&stubLister{kind: "k", rows: rows})
-	col, _ := e.ObjectList(context.Background(), "k", object.CollectionParams{Limit: object.MaxCollectionItems + 100})
+	col, _ := e.ObjectList(context.Background(), "", "k", object.CollectionParams{Limit: object.MaxCollectionItems + 100})
 	// The stub lister returns the full slice; in production
 	// the lister would clamp. We pin the contract: the
 	// Engine never lies about Total.

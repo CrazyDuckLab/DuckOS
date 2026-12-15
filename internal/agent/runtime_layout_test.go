@@ -96,6 +96,14 @@ func TestBootstrapRuntimeLayout_RejectsMissingParentRuntimeDir(t *testing.T) {
 	// but the parent runtime dir ownership check will succeed
 	// because we just created it. The test asserts the function
 	// does not panic and ends in a coherent state.
+	//
+	// The auto-created dir must end up owned by uid 0 (the product
+	// enforces root ownership of the secret channel parent), so the
+	// assertion is only decidable as root. Like the sibling tests,
+	// skip explicitly instead of failing in an unprivileged env.
+	if os.Geteuid() != 0 {
+		t.Skipf("requires root: bootstrap asserts uid-0 ownership of the auto-created runtime dir (euid %d)", os.Geteuid())
+	}
 	rt := filepath.Join(t.TempDir(), "missing")
 	secret := filepath.Join(rt, "secret")
 	if err := bootstrapRuntimeLayoutAt(rt, secret); err != nil {

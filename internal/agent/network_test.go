@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CrazyDuckLab/DuckOS/internal/identity"
 	"github.com/CrazyDuckLab/DuckOS/internal/network"
 	"github.com/CrazyDuckLab/DuckOS/internal/safeapply"
 	"github.com/CrazyDuckLab/DuckOS/internal/state"
@@ -93,15 +94,30 @@ func networkHandler(t *testing.T) (*Handler, *state.Store) {
 	readyStartup(t, n)
 	h := NewHandler(nil)
 	h.EnableNetwork(n)
+	h.EnableNetworkAccess(networkTestAccess{})
 	return h, s
 }
 
 func networkRequest(h *Handler, method, path string, body []byte) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, "http://agent"+path, bytes.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
+	// The forwarded operator identity rides every network mutation
+	// call (F3): the handler re-authorizes it at the boundary.
+	r.Header.Set("Authorization", "Bearer forwarded-network-token")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	return w
+}
+
+// networkTestAccess grants ConfigureNetwork to the fixture's forwarded
+// token.
+type networkTestAccess struct{}
+
+func (networkTestAccess) Authorize(token string, p identity.Permission) (identity.User, error) {
+	if token == "forwarded-network-token" && p == identity.ConfigureNetwork {
+		return identity.User{Username: "owner", Role: identity.Owner}, nil
+	}
+	return identity.User{}, errors.New("forbidden")
 }
 
 func waitNetwork(t *testing.T, h *Handler, ready func(NetworkStatus) bool) NetworkStatus {
@@ -229,9 +245,13 @@ func TestNetworkStartupVerifyRefusesWorkUntilReady(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { n.Close() })
 	h := NewHandler(nil)
 	h.EnableNetwork(n)
+	h.EnableNetworkAccess(networkTestAccess{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { n.Close() })
 
 	// Apply must be refused while the service is still pending startup.
 	input := NetworkApply{RequestID: "feedfacefeedfacefeedfacefeedface", ConfirmSeconds: 120, CreatedAt: time.Now().UTC(), Candidate: json.RawMessage(`{"version":1}`)}
@@ -275,6 +295,7 @@ func TestNetworkStartupVerifyTransitionsToRecoveryRequiredOnDrift(t *testing.T) 
 	}
 	h := NewHandler(nil)
 	h.EnableNetwork(n)
+	h.EnableNetworkAccess(networkTestAccess{})
 	input := NetworkApply{RequestID: "beadbeadbeadbeadbeadbeadbeadbead", ConfirmSeconds: 120, CreatedAt: time.Now().UTC(), Candidate: json.RawMessage(`{"version":1}`)}
 	body, _ := json.Marshal(input)
 	if w := networkRequest(h, "POST", NetworkPrefix+"apply", body); w.Code != 503 {

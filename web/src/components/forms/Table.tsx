@@ -1,3 +1,5 @@
+import { useLocale } from "../../i18n/useLocale";
+import { uiLabel } from "../../i18n/v4-strings";
 /**
  * DuckOS V1 — table primitives.
  *
@@ -86,6 +88,7 @@ export function DataTable<T>({
    */
   selectedRowKey?: string | null;
 }) {
+  const locale = useLocale();
   const [sort, setSort] = useState<{
     key: string;
     direction: "asc" | "desc";
@@ -123,7 +126,11 @@ export function DataTable<T>({
 
   return (
     <div className="v1-table-wrap">
-      <div className="v1-table-scroll" role="region" aria-label="Data table">
+      <div
+        className="v1-table-scroll"
+        role="region"
+        aria-label={uiLabel(locale, "Data table")}
+      >
         <table className="v1-table">
           <thead>
             <tr>
@@ -146,7 +153,7 @@ export function DataTable<T>({
                     }}
                     className={c.numeric ? "v1-num" : undefined}
                   >
-                    {c.label}
+                    {uiLabel(locale, c.label)}
                     {isSorted && (
                       <span aria-hidden="true">
                         {sort?.direction === "asc" ? " ▲" : " ▼"}
@@ -221,7 +228,7 @@ export function DataTable<T>({
         <div
           className="v1-table-pagination"
           role="navigation"
-          aria-label="Pagination"
+          aria-label={uiLabel(locale, "Pagination")}
         >
           <button
             type="button"
@@ -232,7 +239,8 @@ export function DataTable<T>({
             ‹
           </button>
           <span className="v1-subtle v1-fs-sm">
-            {page + 1} / {totalPages} · {sorted.length} rows
+            {page + 1} / {totalPages} · {sorted.length}{" "}
+            {uiLabel(locale, "rows")}
           </span>
           <button
             type="button"
@@ -289,9 +297,13 @@ export function FilterBar({
         type="search"
         className="v1-input"
         value={value}
-        placeholder={placeholder ?? filterLabel}
+        placeholder={
+          placeholder ? uiLabel(state.locale, placeholder) : filterLabel
+        }
         onChange={(event) => onChange(event.target.value)}
-        aria-label={placeholder ?? filterLabel}
+        aria-label={
+          placeholder ? uiLabel(state.locale, placeholder) : filterLabel
+        }
       />
       <div className="toolbar-tools">{right}</div>
     </div>

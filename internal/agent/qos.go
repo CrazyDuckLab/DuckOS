@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CrazyDuckLab/DuckOS/internal/identity"
 	"github.com/CrazyDuckLab/DuckOS/internal/qos"
 )
 
@@ -29,6 +30,12 @@ const QoSApplyPath = "/agent/v1/qos/apply"
 // plan. A rollback without a previous plan returns
 // a structured error.
 const QoSRollbackPath = "/agent/v1/qos/rollback"
+
+// QoSConfirmPath is the Agent IPC path for committing
+// a plan whose effects are live but whose durable
+// commit waits for the operator's explicit
+// confirmation inside the window (F2).
+const QoSConfirmPath = "/agent/v1/qos/confirm"
 
 // QoSMaxBytes is the Agent IPC cap for QoS payloads.
 // 32 KiB is plenty for a small topology; the
@@ -59,6 +66,7 @@ type QoSObserver interface {
 type QoSController interface {
 	Apply(ctx context.Context, p qos.Plan) (qos.ApplyOutcome, error)
 	Rollback(ctx context.Context) (qos.ApplyOutcome, error)
+	Confirm(ctx context.Context) (qos.ApplyOutcome, error)
 	PreviewState(ctx context.Context) (qos.RunnerState, error)
 }
 
@@ -75,11 +83,35 @@ type QoSObservable interface {
 
 // ServeQoS is the Agent IPC handler for the
 // read-only QoS surface. The handler is bounded,
+// authorizeQoS re-authorizes the forwarded operator identity at the
+// agent boundary before any QoS dispatch: reads against Observe,
+// apply/rollback against ConfigureNetwork. A nil access keeps the
+// surface fail-closed (503), mirroring the upgrade contract (CA-004).
+func (h *Handler) authorizeQoS(w http.ResponseWriter, r *http.Request, perm identity.Permission) bool {
+	if h.qosAccess == nil {
+		problem(w, 503, "qos_unauthorized_surface")
+		return false
+	}
+	v := r.Header.Get("Authorization")
+	if len(v) < 7 || v[:7] != "Bearer " {
+		problem(w, 401, "unauthorized")
+		return false
+	}
+	if _, err := h.qosAccess.Authorize(v[7:], perm); err != nil {
+		problem(w, 403, "forbidden")
+		return false
+	}
+	return true
+}
+
 // validated and concurrency capped.
 func (h *Handler) ServeQoS(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")
 		problem(w, 405, "method_not_allowed")
+		return
+	}
+	if !h.authorizeQoS(w, r, identity.Observe) {
 		return
 	}
 	if r.URL.RawQuery != "" || r.URL.ForceQuery || r.ContentLength != 0 || len(r.URL.Path) > len(QoSPath)+16 {
@@ -124,6 +156,62 @@ func (h *Handler) ServeQoS(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
+// ServeQoSConfirm is the Agent IPC handler for committing
+// a plan whose effects are live but whose durable
+// commit awaits the operator's explicit confirmation
+// (F2 Safe Apply semantics: the apply never
+// auto-confirms).
+func (h *Handler) ServeQoSConfirm(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		problem(w, 405, "method_not_allowed")
+		return
+	}
+	if !h.authorizeQoS(w, r, identity.ConfigureNetwork) {
+		return
+	}
+	if r.URL.RawQuery != "" || r.URL.ForceQuery || r.ContentLength != 0 {
+		problem(w, 400, "invalid_request")
+		return
+	}
+	if !strings.HasSuffix(r.URL.Path, QoSConfirmPath) {
+		problem(w, 404, "unknown_operation")
+		return
+	}
+	select {
+	case h.slots <- struct{}{}:
+		defer func() { <-h.slots }()
+	default:
+		problem(w, 503, "agent_busy")
+		return
+	}
+	host, ok := h.qos.(QoSController)
+	if !ok || host == nil {
+		problem(w, 503, "qos_unavailable")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), QoSTimeout)
+	defer cancel()
+	out, err := host.Confirm(ctx)
+	if err != nil {
+		payload, _ := json.Marshal(map[string]any{"error": map[string]string{"code": "qos_confirm_failed", "message": err.Error()}, "outcome": out})
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write(payload)
+		return
+	}
+	payload, err := json.Marshal(out)
+	if err != nil || len(payload) > QoSMaxBytes {
+		problem(w, 503, "qos_limit")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
+}
+
 // ServeQoSApply is the Agent IPC handler for
 // applying a plan. The handler is bounded,
 // validated and concurrency capped. The plan body
@@ -133,6 +221,9 @@ func (h *Handler) ServeQoSApply(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
 		problem(w, 405, "method_not_allowed")
+		return
+	}
+	if !h.authorizeQoS(w, r, identity.ConfigureNetwork) {
 		return
 	}
 	if r.URL.RawQuery != "" || r.URL.ForceQuery || r.ContentLength < 0 {
@@ -212,6 +303,9 @@ func (h *Handler) ServeQoSRollback(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
 		problem(w, 405, "method_not_allowed")
+		return
+	}
+	if !h.authorizeQoS(w, r, identity.ConfigureNetwork) {
 		return
 	}
 	if r.URL.RawQuery != "" || r.URL.ForceQuery || r.ContentLength != 0 {

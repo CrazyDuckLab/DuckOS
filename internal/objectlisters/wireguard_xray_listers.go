@@ -20,8 +20,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
-	"fmt"
 
 	"github.com/CrazyDuckLab/DuckOS/internal/engine"
 	"github.com/CrazyDuckLab/DuckOS/internal/object"
@@ -46,7 +46,7 @@ var errXrayCatalogMissing = errors.New("xray catalog: not configured")
 func NewWireguardServerLister(c *wireguard.FileCatalog) engine.ObjectLister {
 	return catalogLister{
 		kind: "wireguard.server",
-		fetch: func(ctx context.Context) ([]object.ViewObject, string, error) {
+		fetch: func(ctx context.Context, token string) ([]object.ViewObject, string, error) {
 			if c == nil {
 				return nil, "", errWGCatalogMissing
 			}
@@ -58,7 +58,7 @@ func NewWireguardServerLister(c *wireguard.FileCatalog) engine.ObjectLister {
 			for _, s := range servers {
 				items = append(items, wireguardServerToView(s))
 			}
-			snap := wgSnapshotID("server", servers)
+			snap := wgSnapshotID("server", items)
 			return items, snap, nil
 		},
 	}
@@ -71,7 +71,7 @@ func NewWireguardServerLister(c *wireguard.FileCatalog) engine.ObjectLister {
 func NewWireguardPeerLister(c *wireguard.FileCatalog) engine.ObjectLister {
 	return catalogLister{
 		kind: "wireguard.peer",
-		fetch: func(ctx context.Context) ([]object.ViewObject, string, error) {
+		fetch: func(ctx context.Context, token string) ([]object.ViewObject, string, error) {
 			if c == nil {
 				return nil, "", errWGCatalogMissing
 			}
@@ -83,7 +83,7 @@ func NewWireguardPeerLister(c *wireguard.FileCatalog) engine.ObjectLister {
 			for _, p := range peers {
 				items = append(items, wireguardPeerToView(p))
 			}
-			snap := wgSnapshotID("peer", peers)
+			snap := wgSnapshotID("peer", items)
 			return items, snap, nil
 		},
 	}
@@ -93,7 +93,7 @@ func NewWireguardPeerLister(c *wireguard.FileCatalog) engine.ObjectLister {
 func NewXrayServerLister(c *xray.FileCatalog) engine.ObjectLister {
 	return catalogLister{
 		kind: "xray.server",
-		fetch: func(ctx context.Context) ([]object.ViewObject, string, error) {
+		fetch: func(ctx context.Context, token string) ([]object.ViewObject, string, error) {
 			if c == nil {
 				return nil, "", errXrayCatalogMissing
 			}
@@ -105,7 +105,7 @@ func NewXrayServerLister(c *xray.FileCatalog) engine.ObjectLister {
 			for _, s := range servers {
 				items = append(items, xrayServerToView(s))
 			}
-			snap := xraySnapshotID("server", servers)
+			snap := xraySnapshotID("server", items)
 			return items, snap, nil
 		},
 	}
@@ -115,7 +115,7 @@ func NewXrayServerLister(c *xray.FileCatalog) engine.ObjectLister {
 func NewXrayUserLister(c *xray.FileCatalog) engine.ObjectLister {
 	return catalogLister{
 		kind: "xray.user",
-		fetch: func(ctx context.Context) ([]object.ViewObject, string, error) {
+		fetch: func(ctx context.Context, token string) ([]object.ViewObject, string, error) {
 			if c == nil {
 				return nil, "", errXrayCatalogMissing
 			}
@@ -127,7 +127,7 @@ func NewXrayUserLister(c *xray.FileCatalog) engine.ObjectLister {
 			for _, u := range users {
 				items = append(items, xrayUserToView(u))
 			}
-			snap := xraySnapshotID("user", users)
+			snap := xraySnapshotID("user", items)
 			return items, snap, nil
 		},
 	}
@@ -137,7 +137,7 @@ func NewXrayUserLister(c *xray.FileCatalog) engine.ObjectLister {
 func NewXrayProfileLister(c *xray.FileCatalog) engine.ObjectLister {
 	return catalogLister{
 		kind: "xray.profile",
-		fetch: func(ctx context.Context) ([]object.ViewObject, string, error) {
+		fetch: func(ctx context.Context, token string) ([]object.ViewObject, string, error) {
 			if c == nil {
 				return nil, "", errXrayCatalogMissing
 			}
@@ -149,7 +149,7 @@ func NewXrayProfileLister(c *xray.FileCatalog) engine.ObjectLister {
 			for _, p := range profiles {
 				items = append(items, xrayProfileToView(p))
 			}
-			snap := xraySnapshotID("profile", profiles)
+			snap := xraySnapshotID("profile", items)
 			return items, snap, nil
 		},
 	}
@@ -160,7 +160,7 @@ func NewXrayProfileLister(c *xray.FileCatalog) engine.ObjectLister {
 func NewXraySubscriptionLister(c *xray.FileCatalog) engine.ObjectLister {
 	return catalogLister{
 		kind: "xray.subscription",
-		fetch: func(ctx context.Context) ([]object.ViewObject, string, error) {
+		fetch: func(ctx context.Context, token string) ([]object.ViewObject, string, error) {
 			if c == nil {
 				return nil, "", errXrayCatalogMissing
 			}
@@ -172,7 +172,7 @@ func NewXraySubscriptionLister(c *xray.FileCatalog) engine.ObjectLister {
 			for _, s := range subs {
 				items = append(items, xraySubscriptionToView(s))
 			}
-			snap := xraySnapshotID("subscription", subs)
+			snap := xraySnapshotID("subscription", items)
 			return items, snap, nil
 		},
 	}
@@ -184,13 +184,16 @@ func NewXraySubscriptionLister(c *xray.FileCatalog) engine.ObjectLister {
 // outer List() handles pagination + envelope assembly.
 type catalogLister struct {
 	kind  string
-	fetch func(ctx context.Context) ([]object.ViewObject, string, error)
+	fetch func(ctx context.Context, token string) ([]object.ViewObject, string, error)
 }
 
 func (l catalogLister) Kind() string { return l.kind }
 
-func (l catalogLister) List(ctx context.Context, params object.CollectionParams) (object.Collection, error) {
-	items, snap, err := l.fetch(ctx)
+func (l catalogLister) List(ctx context.Context, token string, params object.CollectionParams) (object.Collection, error) {
+	items, snap, err := l.fetch(ctx, token)
+	if len(items) > object.MaxCollectionItems {
+		err = errors.New("catalog exceeds bounded snapshot limit")
+	}
 	if err != nil {
 		return object.Collection{
 			SnapshotID: catalogFallbackID(l.kind, "engine_unavailable"),
@@ -218,15 +221,14 @@ func catalogFallbackID(kind, reason string) string {
 }
 
 func wgSnapshotID[T any](kind string, items []T) string {
-	// Stable id keyed on (kind, count). The deterministic
-	// ordering of ListServers / ListPeers (by ID) is the
-	// contract for cross-call equality.
-	sum := sha256.Sum256([]byte(fmt.Sprintf("wireguard-%s-%d", kind, len(items))))
+	data, _ := json.Marshal(items)
+	sum := sha256.Sum256(data)
 	return "wireguard-" + kind + "-" + hex.EncodeToString(sum[:8])
 }
 
 func xraySnapshotID[T any](kind string, items []T) string {
-	sum := sha256.Sum256([]byte(fmt.Sprintf("xray-%s-%d", kind, len(items))))
+	data, _ := json.Marshal(items)
+	sum := sha256.Sum256(data)
 	return "xray-" + kind + "-" + hex.EncodeToString(sum[:8])
 }
 

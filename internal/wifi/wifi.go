@@ -21,6 +21,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"regexp"
 	"sort"
 	"strings"
@@ -171,10 +172,16 @@ func (c Capability) Valid() error {
 // Vault reference; the package never embeds the
 // passphrase bytes.
 type AP struct {
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	SSID          string   `json:"ssid"`
-	Interface     string   `json:"interface,omitempty"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	SSID      string `json:"ssid"`
+	Interface string `json:"interface,omitempty"`
+	// Bridge is the LAN bridge interface the AP attaches to. An
+	// empty Bridge lets the privileged apply layer pick the single
+	// LAN bridge of the network plan; an explicit value must name a
+	// bridge that exists in the journaled network configuration, or
+	// the apply is refused before the radio is touched.
+	Bridge        string   `json:"bridge,omitempty"`
 	Band          Band     `json:"band"`
 	Channel       int      `json:"channel"`
 	Security      Security `json:"security"`
@@ -203,6 +210,9 @@ func (a AP) Valid() error {
 	if a.Interface != "" && !interfacePattern.MatchString(a.Interface) {
 		return errors.New("wifi: ap interface is not canonical")
 	}
+	if a.Bridge != "" && !interfacePattern.MatchString(a.Bridge) {
+		return errors.New("wifi: ap bridge is not canonical")
+	}
 	if !isValidBand(a.Band) {
 		return errors.New("wifi: ap band is not canonical")
 	}
@@ -213,11 +223,16 @@ func (a AP) Valid() error {
 		return errors.New("wifi: passphraseRef is required for non-open security")
 	}
 	if a.PassphraseRef != "" {
-		if len(a.PassphraseRef) > 128 {
+		if len(a.PassphraseRef) > 256 {
 			return errors.New("wifi: passphraseRef is oversized")
 		}
-		if strings.ContainsAny(a.PassphraseRef, " \t\n\r\"';\\") {
-			return errors.New("wifi: passphraseRef contains shell metacharacter")
+		// The reference is the canonical JSON encoding of a vault
+		// Reference and never reaches a shell: the privileged apply
+		// pipeline parses it as JSON. Only control characters and the
+		// shell-critical metacharacters outside the JSON alphabet are
+		// rejected.
+		if strings.ContainsAny(a.PassphraseRef, "\t\n\r\x00`$;&|<>()\\'") {
+			return errors.New("wifi: passphraseRef contains forbidden metacharacter")
 		}
 	}
 	if a.Country != "" && !countryPattern.MatchString(a.Country) {
@@ -332,6 +347,7 @@ func Build(aps []AP, now time.Time) (Topology, error) {
 	}
 	sort.Slice(aps, func(i, j int) bool { return aps[i].ID < aps[j].ID })
 	t := Topology{SchemaVersion: SchemaVersion, APs: aps, GeneratedAt: now.Unix()}
+
 	if err := t.Valid(); err != nil {
 		return Topology{}, err
 	}
@@ -359,6 +375,9 @@ func ParseTopology(data []byte) (Topology, error) {
 	dec := jsonNewDecoder(data)
 	if err := dec.Decode(&t); err != nil {
 		return Topology{}, err
+	}
+	if dec.Decode(new(any)) != io.EOF {
+		return Topology{}, errors.New("wifi: trailing data")
 	}
 	if err := t.Valid(); err != nil {
 		return Topology{}, err
@@ -418,13 +437,34 @@ func Summarise(t Topology, health map[string]Health, stations map[string]int) []
 // per-AP health, the per-AP station count and
 // the host capability report.
 type Status struct {
-	Topology   Topology          `json:"topology"`
-	Health     map[string]Health `json:"health"`
-	Stations   map[string]int    `json:"stations"`
-	Capability Capability        `json:"capability"`
-	ProbedAt   int64             `json:"probedAt"`
-	LastError  string            `json:"lastError,omitempty"`
-	HasAPs     int               `json:"hasAps"`
+	PlanEditable   bool              `json:"planEditable"`
+	ApplyAvailable bool              `json:"applyAvailable"`
+	ApplyReason    string            `json:"applyReason,omitempty"`
+	RuntimeActive  bool              `json:"runtimeActive"`
+	Topology       Topology          `json:"topology"`
+	Health         map[string]Health `json:"health"`
+	Stations       map[string]int    `json:"stations"`
+	Capability     Capability        `json:"capability"`
+	ProbedAt       int64             `json:"probedAt"`
+	LastError      string            `json:"lastError,omitempty"`
+	HasAPs         int               `json:"hasAps"`
+	// Transaction carries the journal-first apply state. A non-nil
+	// Transaction in the awaiting-confirmation phase means the
+	// runtime runs the candidate and will roll back automatically
+	// unless the operator confirms inside ConfirmWindow.
+	Transaction   *TransactionState `json:"transaction,omitempty"`
+	ConfirmWindow int               `json:"confirmWindow,omitempty"`
+	// Bridges lists the LAN bridges of the current network plan; an
+	// AP may attach to one of them explicitly or leave the field
+	// empty for the single-bridge default.
+	Bridges []string `json:"bridges,omitempty"`
+}
+
+// TransactionState is the bounded transaction view surfaced to the
+// operator: phase names match the canonical Safe Apply journal.
+type TransactionState struct {
+	ID    string `json:"id"`
+	Phase string `json:"phase"`
 }
 
 // EncodeStatus serialises a Status using the

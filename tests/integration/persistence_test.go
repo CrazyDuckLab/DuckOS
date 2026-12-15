@@ -226,11 +226,19 @@ func TestStateStoreConcurrentReconcile(t *testing.T) {
 	var ok int32
 	var pending int32
 	var conflict int32
+	var unexpectedErr atomic.Value // string
 	done := make(chan struct{}, 16)
 	for i := 0; i < 16; i++ {
 		go func(i int) {
 			for j := 0; j < 8; j++ {
-				_, err := store.Prepare(initial.Current.ID, json.RawMessage(fmt.Sprintf(`{"value":%d}`, i*100+j)), "operator-1", "concurrent reconcile")
+				// Candidates start at 1: {"value":0} is byte-equal
+				// to the initial state and the store correctly
+				// rejects a no-change candidate ("candidate has no
+				// changes"). Leaving the no-op candidate in made
+				// that correct rejection race between ErrPending
+				// and an "unexpected" error, depending on which
+				// goroutine won the first Prepare.
+				_, err := store.Prepare(initial.Current.ID, json.RawMessage(fmt.Sprintf(`{"value":%d}`, i*100+j+1)), "operator-1", "concurrent reconcile")
 				switch {
 				case err == nil:
 					atomic.AddInt32(&ok, 1)
@@ -239,6 +247,7 @@ func TestStateStoreConcurrentReconcile(t *testing.T) {
 				case errors.Is(err, state.ErrConflict):
 					atomic.AddInt32(&conflict, 1)
 				default:
+					unexpectedErr.Store(err.Error())
 					atomic.AddInt32(&unexpected, 1)
 				}
 			}
@@ -249,7 +258,8 @@ func TestStateStoreConcurrentReconcile(t *testing.T) {
 		<-done
 	}
 	if atomic.LoadInt32(&unexpected) != 0 {
-		t.Fatalf("unexpected errors: %d (ok=%d pending=%d conflict=%d)", unexpected, ok, pending, conflict)
+		msg, _ := unexpectedErr.Load().(string)
+		t.Fatalf("unexpected errors: %d (ok=%d pending=%d conflict=%d): %s", unexpected, ok, pending, conflict, msg)
 	}
 	if ok == 0 {
 		t.Fatal("expected at least one Prepare to succeed under contention")

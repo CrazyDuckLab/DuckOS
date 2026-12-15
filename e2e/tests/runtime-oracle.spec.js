@@ -3,12 +3,12 @@
  * Runtime oracle test — every read-only page that exposes Linux
  * truth must match a real runtime snapshot. We do NOT trust the UI
  * alone; the same data must be reproducible from `ip`, `nft`,
- * `systemctl`, etc. on duck-dev-01.
+ * `systemctl`, etc. on duck-lab-a.
  */
 const { test, expect } = require("@playwright/test");
 const { execSync } = require("node:child_process");
 
-const VM = "duck-dev-01";
+const VM = "duck-lab-a";
 
 function ssh(cmd) {
   return execSync(
@@ -87,10 +87,10 @@ test.describe.serial("Runtime oracle — UI vs Linux truth", () => {
 
   test("management boundary is untouched", () => {
     const eth0 = ssh("ip -br addr show eth0 2>/dev/null | head -1").trim();
-    expect(eth0).toContain("172.18.4.149/16");
+    expect(eth0).toContain("172.29.4.149/16");
 
     const route = ssh("ip route show default 2>/dev/null | head -1").trim();
-    expect(route).toContain("default via 172.18.1.254");
+    expect(route).toContain("default via 172.29.1.254");
     expect(route).toContain("dev eth0");
   });
 

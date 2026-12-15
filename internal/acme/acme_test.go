@@ -1,15 +1,24 @@
-// acme/acme_test.go pins the V1 ACME
-// state machine, key-authorization, and
-// DNS-01 helper.
+// acme/acme_test.go pins the V1 ACME state machine, the RFC 7638
+// thumbprint/key-authorization construction, the DNS-01 value, and
+// the durable registry.
 package acme
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"math/big"
+	"os"
+	"strings"
 	"testing"
 	"time"
 )
 
 type stubDNS struct {
 	created []string
+	values  []string
 	deleted []string
 	err     error
 }
@@ -20,6 +29,7 @@ func (s *stubDNS) CreateTXT(name, value string, ttl int) error {
 		return s.err
 	}
 	s.created = append(s.created, name)
+	s.values = append(s.values, value)
 	return nil
 }
 func (s *stubDNS) DeleteTXT(name, value string) error {
@@ -27,10 +37,62 @@ func (s *stubDNS) DeleteTXT(name, value string) error {
 	return nil
 }
 
+// TestJWKThumbprintRFC7638 pins the RFC 7638 §3.1 example: canonical
+// JWK with lexicographic members and fixed-width coordinates, SHA-256,
+// base64url. The x/y values are the RFC's example key.
+func TestJWKThumbprintRFC7638(t *testing.T) {
+	dec := base64.RawURLEncoding.DecodeString
+	xRaw, err := dec("MKBCTNIcKUSDii11ySs3526iDZ8AiTo7Tu6KPAqv7D4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	yRaw, err := dec("4Etl6SRW2YiLUrN5vfvVHuhp7x8PxltmWWlbbM4IFyM")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := &ecdsa.PublicKey{Curve: elliptic.P256(), X: new(big.Int).SetBytes(xRaw), Y: new(big.Int).SetBytes(yRaw)}
+	got := JWKThumbprint(pub)
+	// RFC 7638 §3.1 example key; digest cross-checked with
+	// `openssl dgst -sha256 -binary | base64url`.
+	if got != "cn-I_WNMClehiVp51i_0VpOENW1upEerA8sEam5hn-s" {
+		t.Fatalf("RFC 7638 thumbprint mismatch: %q", got)
+	}
+}
+
+// TestJWKMapFixedWidth pins RFC 7518 §6.2.1: a leading-zero
+// coordinate still encodes as exactly 32 bytes.
+func TestJWKMapFixedWidth(t *testing.T) {
+	xRaw := make([]byte, 32)
+	xRaw[31] = 1
+	yRaw := make([]byte, 32)
+	yRaw[31] = 2
+	pub := &ecdsa.PublicKey{Curve: elliptic.P256(), X: new(big.Int).SetBytes(xRaw), Y: new(big.Int).SetBytes(yRaw)}
+	jwk := JWKMap(pub)
+	for _, member := range []string{"x", "y"} {
+		raw, err := base64.RawURLEncoding.DecodeString(jwk[member])
+		if err != nil {
+			t.Fatalf("%s decode: %v", member, err)
+		}
+		if len(raw) != 32 {
+			t.Fatalf("%s coordinate = %d bytes, want 32", member, len(raw))
+		}
+	}
+}
+
 func TestKeyAuthorization(t *testing.T) {
-	ka := KeyAuthorization("tok", "key-json")
-	if ka == "" || ka[:3] != "tok" {
-		t.Fatalf("bad ka: %q", ka)
+	ka := KeyAuthorization("tok", "thumbprint-value")
+	if ka != "tok.thumbprint-value" {
+		t.Fatalf("key authorization must be token.thumbprint: %q", ka)
+	}
+}
+
+func TestDNS01TXTValue(t *testing.T) {
+	// RFC 8555 §8.4: SHA-256 of the key authorization, base64url.
+	got := DNS01TXTValue("tok.thumb")
+	h := sha256.Sum256([]byte("tok.thumb"))
+	want := base64.RawURLEncoding.EncodeToString(h[:])
+	if got != want || len(got) != 43 {
+		t.Fatalf("dns-01 value %q want %q", got, want)
 	}
 }
 
@@ -68,10 +130,14 @@ func TestRenewalValid(t *testing.T) {
 	if err := badState.Valid(); err == nil {
 		t.Fatal("unknown state must fail")
 	}
+	revoked := Renewal{ID: "r1", Domains: []string{"example.com"}, Provider: ProviderCloudflare, State: StateRevoked}
+	if err := revoked.Valid(); err != nil {
+		t.Fatalf("revoked is a valid state: %v", err)
+	}
 }
 
 func TestManagerAddGetList(t *testing.T) {
-	m := NewManager("https://acme.test/dir", "key", &StubTransport{}, &stubDNS{}, time.Now)
+	m := NewManager("https://acme.test/dir", privateTempDir(t), &StubTransport{}, &stubDNS{}, time.Now)
 	if err := m.Add(Renewal{ID: "r1", Domains: []string{"example.com"}, Provider: ProviderCloudflare, State: StateIdle}); err != nil {
 		t.Fatal(err)
 	}
@@ -86,49 +152,101 @@ func TestManagerAddGetList(t *testing.T) {
 	}
 }
 
-func TestManagerRenew(t *testing.T) {
-	trans := &StubTransport{
-		Directory:  DirectoryEntry{NewAccount: "https://acme.test/acc", NewOrder: "https://acme.test/order"},
-		Challenges: []Challenge{{URL: "https://acme.test/chal/1", Kind: ChallengeDNS01, Token: "tok-1"}},
-		Cert:       []byte("FAKE-CERT"),
-	}
-	m := NewManager("https://acme.test/dir", "key", trans, &stubDNS{}, time.Now)
-	if err := m.Add(Renewal{ID: "r1", Domains: []string{"example.com"}, Provider: ProviderCloudflare, State: StateIdle}); err != nil {
+// TestManagerRenewHTTP01 walks the full lifecycle through the stub:
+// account registration → order → authorization fetch → trigger →
+// poll → CSR finalize → order poll → certificate download → file
+// persistence with last-good promotion on the second run.
+func TestManagerRenewHTTP01(t *testing.T) {
+	dataDir := privateTempDir(t)
+	trans := &StubTransport{Cert: []byte("-----BEGIN CERTIFICATE-----\nTEST1\n-----END CERTIFICATE-----\n")}
+	m := NewManager("https://acme.test/dir", dataDir, trans, nil, time.Now)
+	m.SetPolling(time.Millisecond, 5*time.Second)
+	if err := m.Add(Renewal{ID: "r1", Domains: []string{"example.com"}, Provider: ProviderManual, State: StateIdle}); err != nil {
 		t.Fatal(err)
 	}
 	res := m.Renew("r1")
 	if res.State != StateIssued {
 		t.Fatalf("state: %s err: %s", res.State, res.Error)
 	}
+	if trans.KID() != "https://acme.test/account/1" {
+		t.Fatalf("account KID not installed: %q", trans.KID())
+	}
+	if !strings.HasPrefix(string(res.Cert), "-----BEGIN CERTIFICATE-----") {
+		t.Fatal("certificate chain missing")
+	}
 	r, _ := m.Get("r1")
-	if r.LastIssued.IsZero() {
-		t.Fatal("last issued must be set")
+	if r.LastIssued.IsZero() || r.NextRenew.IsZero() {
+		t.Fatal("issued timestamps must be set")
 	}
-	if r.NextRenew.IsZero() {
-		t.Fatal("next renew must be set")
+	// Issued artifacts are real files: the cert key 0600, the chain
+	// readable, and the CSR was a real DER (stub ignores it).
+	if st, err := os.Stat(r.KeyPath); err != nil || st.Mode().Perm() != 0600 {
+		t.Fatalf("cert key must exist as 0600: %v %v", r.KeyPath, err)
 	}
-	// Now run a second renewal: it must
-	// promote the previously issued cert
-	// to LastGoodCert. The StubTransport
-	// returns a different CertURL each
-	// call so the test can distinguish.
-	trans.Finalized.CertURL = "https://acme.test/cert/2"
+	if st, err := os.Stat(r.CertPath); err != nil || st.Mode().Perm() != 0644 {
+		t.Fatalf("cert chain must exist as 0644: %v %v", r.CertPath, err)
+	}
+	// Second run promotes the previous pair to last-known-good.
+	trans.Cert = []byte("-----BEGIN CERTIFICATE-----\nTEST2\n-----END CERTIFICATE-----\n")
 	res = m.Renew("r1")
 	if res.State != StateIssued {
 		t.Fatalf("state: %s err: %s", res.State, res.Error)
 	}
 	r, _ = m.Get("r1")
-	if r.LastGoodCert != "https://acme.test/cert/1" {
-		t.Fatalf("last-good not promoted: %q", r.LastGoodCert)
+	if !strings.Contains(r.LastGoodCert, ".crt.lastgood") || !strings.Contains(r.LastGoodKey, ".key.lastgood") {
+		t.Fatalf("last-good not promoted: %q %q", r.LastGoodCert, r.LastGoodKey)
 	}
-	if r.CertPath != "https://acme.test/cert/2" {
-		t.Fatalf("new cert path: %q", r.CertPath)
+	raw, err := os.ReadFile(r.LastGoodCert)
+	if err != nil || !strings.Contains(string(raw), "TEST1") {
+		t.Fatalf("last-good certificate content: %v %q", err, string(raw))
+	}
+	// The registry survives a fresh Manager over the same dataDir.
+	m2 := NewManager("https://acme.test/dir", dataDir, trans, nil, time.Now)
+	if r2, ok := m2.Get("r1"); !ok || r2.State != StateIssued {
+		t.Fatalf("registry must be durable: %+v %v", r2, ok)
+	}
+	// The account binding is reused: no second registration.
+	if trans.Account.CreatedAt.IsZero() {
+		t.Fatal("account must be registered")
+	}
+	firstAccount := trans.Account.URL
+	m2.SetPolling(time.Millisecond, 5*time.Second)
+	_ = m2.Renew("r1")
+	if trans.Account.URL != firstAccount {
+		t.Fatal("persisted account binding must be reused")
 	}
 }
 
-func TestManagerRenewTransportError(t *testing.T) {
+func TestManagerRenewDNS01PublishesDigestAndCleansUp(t *testing.T) {
+	dns := &stubDNS{}
+	trans := &StubTransport{Cert: []byte("-----BEGIN CERTIFICATE-----\nT\n-----END CERTIFICATE-----\n")}
+	trans.Authz = Authorization{
+		Status:     "pending",
+		Identifier: Identifier{Type: "dns", Value: "example.com"},
+		Challenges: []Challenge{{URL: "https://acme.test/chal/1", Kind: ChallengeDNS01, Token: "tok-1", Status: "pending"}},
+	}
+	m := NewManager("https://acme.test/dir", "", trans, dns, time.Now)
+	m.SetPolling(time.Millisecond, 5*time.Second)
+	m.Add(Renewal{ID: "r1", Domains: []string{"example.com"}, Provider: ProviderCloudflare, State: StateIdle})
+	res := m.Renew("r1")
+	if res.State != StateIssued {
+		t.Fatalf("state: %s err: %s", res.State, res.Error)
+	}
+	if len(dns.created) != 1 || dns.created[0] != "_acme-challenge.example.com" {
+		t.Fatalf("TXT record name: %+v", dns.created)
+	}
+	if len(dns.values) != 1 || len(dns.values[0]) != 43 {
+		t.Fatalf("TXT value must be the 43-char sha256 digest: %+v", dns.values)
+	}
+	// Cleanup runs on the success path too.
+	if len(dns.deleted) != 1 {
+		t.Fatalf("TXT cleanup: %+v", dns.deleted)
+	}
+}
+
+func TestManagerRenewNoSatisfiableChallenge(t *testing.T) {
 	trans := &StubTransport{SetError: errStub("transport down")}
-	m := NewManager("https://acme.test/dir", "key", trans, nil, time.Now)
+	m := NewManager("https://acme.test/dir", "", trans, nil, time.Now)
 	m.Add(Renewal{ID: "r1", Domains: []string{"example.com"}, Provider: ProviderCloudflare, State: StateIdle})
 	res := m.Renew("r1")
 	if res.State != StateFailed {
@@ -136,15 +254,55 @@ func TestManagerRenewTransportError(t *testing.T) {
 	}
 }
 
+// TestManagerRenewRequiresConfiguredDirectory pins the honest failure
+// when no directory URL is wired (registry-only mode).
+func TestManagerRenewRequiresConfiguredDirectory(t *testing.T) {
+	m := NewManager("", "", &StubTransport{}, nil, time.Now)
+	m.Add(Renewal{ID: "r1", Domains: []string{"example.com"}, Provider: ProviderManual, State: StateIdle})
+	res := m.Renew("r1")
+	if res.State != StateFailed || !strings.Contains(res.Error, "directory URL is not configured") {
+		t.Fatalf("expected honest configuration error, got %s / %q", res.State, res.Error)
+	}
+}
+
 func TestManagerRevoke(t *testing.T) {
-	trans := &StubTransport{}
-	m := NewManager("https://acme.test/dir", "key", trans, nil, time.Now)
-	m.Add(Renewal{ID: "r1", Domains: []string{"example.com"}, Provider: ProviderCloudflare, State: StateIdle})
-	if err := m.Revoke("r1", "https://acme.test/cert/1", 0); err != nil {
+	dataDir := privateTempDir(t)
+	trans := &StubTransport{Cert: []byte("-----BEGIN CERTIFICATE-----\nAAA=\n-----END CERTIFICATE-----\n")}
+	m := NewManager("https://acme.test/dir", dataDir, trans, nil, time.Now)
+	m.SetPolling(time.Millisecond, 5*time.Second)
+	m.Add(Renewal{ID: "r1", Domains: []string{"example.com"}, Provider: ProviderManual, State: StateIdle})
+	if res := m.Renew("r1"); res.State != StateIssued {
+		t.Fatalf("issue first: %s %s", res.State, res.Error)
+	}
+	if err := m.Revoke("r1", 0); err != nil {
 		t.Fatal(err)
 	}
-	if !trans.RevokeCalled {
-		t.Fatal("revoke not called")
+	if !trans.RevokeCalled || len(trans.RevokeDER) == 0 {
+		t.Fatal("revoke must POST the issued DER to the revokeCert endpoint")
+	}
+	if r, _ := m.Get("r1"); r.State != StateRevoked {
+		t.Fatalf("state after revoke: %s", r.State)
+	}
+	if err := m.Revoke("unknown", 0); err == nil {
+		t.Fatal("unknown id must fail")
+	}
+}
+
+// TestMarshalStateMatchesRegistry keeps the snapshot honest.
+func TestMarshalStateMatchesRegistry(t *testing.T) {
+	m := NewManager("https://acme.test/dir", "", &StubTransport{}, nil, time.Now)
+	m.Add(Renewal{ID: "r1", Domains: []string{"example.com"}, Provider: ProviderManual, State: StateIdle})
+	m.Add(Renewal{ID: "r2", Domains: []string{"example.net"}, Provider: ProviderManual, State: StateIdle})
+	raw, err := m.MarshalState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rs []Renewal
+	if err := json.Unmarshal(raw, &rs); err != nil {
+		t.Fatal(err)
+	}
+	if len(rs) != 2 || rs[0].ID != "r1" || rs[1].ID != "r2" {
+		t.Fatalf("snapshot: %+v", rs)
 	}
 }
 
@@ -160,3 +318,15 @@ func TestVerifyNoPlaintext(t *testing.T) {
 type errStub string
 
 func (e errStub) Error() string { return string(e) }
+
+// privateTempDir is t.TempDir() tightened to 0700: the durable
+// registry lives through privatefile, which refuses group-writable
+// state directories (t.TempDir() is 0775 on this toolchain).
+func privateTempDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}

@@ -54,6 +54,16 @@ type LinuxSource interface {
 	AnycastOSPFAreas(ctx context.Context) ([]object.ViewObject, error)
 	// AnycastISISAreas fetches the IS-IS area inventory.
 	AnycastISISAreas(ctx context.Context) ([]object.ViewObject, error)
+	// RoutingVRFs fetches the VRF section lines.
+	RoutingVRFs(ctx context.Context) ([]object.ViewObject, error)
+	// RoutingBFD fetches the BFD section lines.
+	RoutingBFD(ctx context.Context) ([]object.ViewObject, error)
+	// RoutingRPKI fetches the RPKI section lines.
+	RoutingRPKI(ctx context.Context) ([]object.ViewObject, error)
+	// RoutingPIM fetches the multicast (PIM) section lines.
+	RoutingPIM(ctx context.Context) ([]object.ViewObject, error)
+	// RoutingVRRP fetches the keepalived (VRRP) section lines.
+	RoutingVRRP(ctx context.Context) ([]object.ViewObject, error)
 	// AnycastRouteMaps fetches the route-map inventory.
 	AnycastRouteMaps(ctx context.Context) ([]object.ViewObject, error)
 }
@@ -67,12 +77,12 @@ type LinuxSource interface {
 type linuxLister struct {
 	kind  string
 	src   LinuxSource
-	fetch func(ctx context.Context) ([]object.ViewObject, string, error)
+	fetch func(ctx context.Context, token string) ([]object.ViewObject, string, error)
 }
 
 func (l linuxLister) Kind() string { return l.kind }
 
-func (l linuxLister) List(ctx context.Context, params object.CollectionParams) (object.Collection, error) {
+func (l linuxLister) List(ctx context.Context, token string, params object.CollectionParams) (object.Collection, error) {
 	if l.src == nil {
 		return object.Collection{
 			SnapshotID: catalogFallbackID(l.kind, "engine_unavailable"),
@@ -85,7 +95,7 @@ func (l linuxLister) List(ctx context.Context, params object.CollectionParams) (
 			}},
 		}, nil
 	}
-	items, snap, err := l.fetch(ctx)
+	items, snap, err := l.fetch(ctx, token)
 	if err != nil {
 		return object.Collection{
 			SnapshotID: catalogFallbackID(l.kind, "engine_unavailable"),
@@ -139,7 +149,7 @@ func NewNetworkFirewallRuleListerWithSource(src LinuxSource) engine.ObjectLister
 	return linuxLister{
 		kind: "network.firewall.rule",
 		src:  src,
-		fetch: func(ctx context.Context) ([]object.ViewObject, string, error) {
+		fetch: func(ctx context.Context, token string) ([]object.ViewObject, string, error) {
 			items, err := src.FirewallRules(ctx)
 			return items, linuxSnapshotID("network.firewall.rule", items), err
 		},
@@ -152,7 +162,7 @@ func NewNetworkFirewallSetListerWithSource(src LinuxSource) engine.ObjectLister 
 	return linuxLister{
 		kind: "network.firewall.set",
 		src:  src,
-		fetch: func(ctx context.Context) ([]object.ViewObject, string, error) {
+		fetch: func(ctx context.Context, token string) ([]object.ViewObject, string, error) {
 			items, err := src.FirewallSets(ctx)
 			return items, linuxSnapshotID("network.firewall.set", items), err
 		},
@@ -165,7 +175,7 @@ func NewNetworkLeaseListerWithSource(src LinuxSource) engine.ObjectLister {
 	return linuxLister{
 		kind: "network.lease",
 		src:  src,
-		fetch: func(ctx context.Context) ([]object.ViewObject, string, error) {
+		fetch: func(ctx context.Context, token string) ([]object.ViewObject, string, error) {
 			items, err := src.DHCPLeases(ctx)
 			return items, linuxSnapshotID("network.lease", items), err
 		},
@@ -178,7 +188,7 @@ func NewDNSZoneListerWithSource(src LinuxSource) engine.ObjectLister {
 	return linuxLister{
 		kind: "dns.zone",
 		src:  src,
-		fetch: func(ctx context.Context) ([]object.ViewObject, string, error) {
+		fetch: func(ctx context.Context, token string) ([]object.ViewObject, string, error) {
 			items, err := src.DNSZones(ctx)
 			return items, linuxSnapshotID("dns.zone", items), err
 		},
@@ -191,7 +201,7 @@ func NewDHCPSubnetListerWithSource(src LinuxSource) engine.ObjectLister {
 	return linuxLister{
 		kind: "dhcp.subnet",
 		src:  src,
-		fetch: func(ctx context.Context) ([]object.ViewObject, string, error) {
+		fetch: func(ctx context.Context, token string) ([]object.ViewObject, string, error) {
 			items, err := src.DHCPSubnets(ctx)
 			return items, linuxSnapshotID("dhcp.subnet", items), err
 		},
@@ -204,7 +214,7 @@ func NewBGPPeerListerWithSource(src LinuxSource) engine.ObjectLister {
 	return linuxLister{
 		kind: "bgp.peer",
 		src:  src,
-		fetch: func(ctx context.Context) ([]object.ViewObject, string, error) {
+		fetch: func(ctx context.Context, token string) ([]object.ViewObject, string, error) {
 			items, err := src.AnycastBGPPeers(ctx)
 			return items, linuxSnapshotID("bgp.peer", items), err
 		},
@@ -217,7 +227,7 @@ func NewOSPFAreaListerWithSource(src LinuxSource) engine.ObjectLister {
 	return linuxLister{
 		kind: "ospf.area",
 		src:  src,
-		fetch: func(ctx context.Context) ([]object.ViewObject, string, error) {
+		fetch: func(ctx context.Context, token string) ([]object.ViewObject, string, error) {
 			items, err := src.AnycastOSPFAreas(ctx)
 			return items, linuxSnapshotID("ospf.area", items), err
 		},
@@ -230,7 +240,7 @@ func NewISISAreaListerWithSource(src LinuxSource) engine.ObjectLister {
 	return linuxLister{
 		kind: "isis.area",
 		src:  src,
-		fetch: func(ctx context.Context) ([]object.ViewObject, string, error) {
+		fetch: func(ctx context.Context, token string) ([]object.ViewObject, string, error) {
 			items, err := src.AnycastISISAreas(ctx)
 			return items, linuxSnapshotID("isis.area", items), err
 		},
@@ -243,9 +253,69 @@ func NewRouteMapListerWithSource(src LinuxSource) engine.ObjectLister {
 	return linuxLister{
 		kind: "route.map",
 		src:  src,
-		fetch: func(ctx context.Context) ([]object.ViewObject, string, error) {
+		fetch: func(ctx context.Context, token string) ([]object.ViewObject, string, error) {
 			items, err := src.AnycastRouteMaps(ctx)
 			return items, linuxSnapshotID("route.map", items), err
+		},
+	}
+}
+
+// NewRoutingVRFListerWithSource returns a VRF-section lister.
+func NewRoutingVRFListerWithSource(src LinuxSource) engine.ObjectLister {
+	return linuxLister{
+		kind: "routing.vrf",
+		src:  src,
+		fetch: func(ctx context.Context, token string) ([]object.ViewObject, string, error) {
+			items, err := src.RoutingVRFs(ctx)
+			return items, linuxSnapshotID("routing.vrf", items), err
+		},
+	}
+}
+
+// NewRoutingBFDListerWithSource returns a BFD-section lister.
+func NewRoutingBFDListerWithSource(src LinuxSource) engine.ObjectLister {
+	return linuxLister{
+		kind: "routing.bfd",
+		src:  src,
+		fetch: func(ctx context.Context, token string) ([]object.ViewObject, string, error) {
+			items, err := src.RoutingBFD(ctx)
+			return items, linuxSnapshotID("routing.bfd", items), err
+		},
+	}
+}
+
+// NewRoutingRPKIListerWithSource returns an RPKI-section lister.
+func NewRoutingRPKIListerWithSource(src LinuxSource) engine.ObjectLister {
+	return linuxLister{
+		kind: "routing.rpki",
+		src:  src,
+		fetch: func(ctx context.Context, token string) ([]object.ViewObject, string, error) {
+			items, err := src.RoutingRPKI(ctx)
+			return items, linuxSnapshotID("routing.rpki", items), err
+		},
+	}
+}
+
+// NewRoutingPIMListerWithSource returns a multicast (PIM) lister.
+func NewRoutingPIMListerWithSource(src LinuxSource) engine.ObjectLister {
+	return linuxLister{
+		kind: "routing.pim",
+		src:  src,
+		fetch: func(ctx context.Context, token string) ([]object.ViewObject, string, error) {
+			items, err := src.RoutingPIM(ctx)
+			return items, linuxSnapshotID("routing.pim", items), err
+		},
+	}
+}
+
+// NewRoutingVRRPListerWithSource returns a keepalived (VRRP) lister.
+func NewRoutingVRRPListerWithSource(src LinuxSource) engine.ObjectLister {
+	return linuxLister{
+		kind: "routing.vrrp",
+		src:  src,
+		fetch: func(ctx context.Context, token string) ([]object.ViewObject, string, error) {
+			items, err := src.RoutingVRRP(ctx)
+			return items, linuxSnapshotID("routing.vrrp", items), err
 		},
 	}
 }

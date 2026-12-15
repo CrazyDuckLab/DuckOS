@@ -2,16 +2,20 @@ package xray
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/CrazyDuckLab/DuckOS/internal/identity"
+	"github.com/CrazyDuckLab/DuckOS/internal/persist"
 )
 
 // Access is the narrow contract the Xray API uses for authorisation.
@@ -34,6 +38,7 @@ type CatalogPersistence interface {
 	RemoveSubscription(ctx context.Context, id string) error
 	ListServers(ctx context.Context) ([]Server, error)
 	ListUsers(ctx context.Context, serverID string) ([]User, error)
+	ListSubscriptions(ctx context.Context) ([]Subscription, error)
 }
 
 // API is the loopback HTTP surface for the Xray service. The service
@@ -65,8 +70,16 @@ type API struct {
 	// stub that skips the materialise step. A nil Apply
 	// is the safe default for tests that only exercise
 	// CRUD.
-	Apply  func(ctx context.Context, servers []Server, users []User) error
-	Prefix string
+	Apply func(ctx context.Context, servers []Server, users []User) error
+	// FailClosed stops the serving runtime when the authoritative catalog outcome is uncertain.
+	FailClosed func() error
+	Prefix     string
+	// Center, when wired, serves the Xray Center surface under
+	// <Prefix>center/* (nodes, groups, tokens, policies, stats,
+	// backup, diagnostics) with its own authorisation gate. The
+	// hook keeps this package free of the center's dependencies
+	// while the public proxy exposes the surface transparently.
+	Center http.Handler
 }
 
 // ServeHTTP dispatches /xray/v1/{servers,users,profiles,subscriptions}
@@ -86,6 +99,8 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.serveProfiles(w, r)
 	case strings.HasPrefix(path, a.Prefix+"subscriptions"):
 		a.serveSubscriptions(w, r)
+	case a.Center != nil && strings.HasPrefix(path, a.Prefix+"center/"):
+		a.Center.ServeHTTP(w, r)
 	default:
 		problem(w, 404, "not_found", "Unknown xray operation.")
 	}
@@ -99,6 +114,7 @@ type catalogSnapshotter interface {
 func (a *API) mutateCatalog(ctx context.Context, mut func() error) (resultErr error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	mutated := false
 	var snap fileState
 	var snapper catalogSnapshotter
 	if s, ok := a.Catalog.(catalogSnapshotter); ok {
@@ -110,18 +126,28 @@ func (a *API) mutateCatalog(ctx context.Context, mut func() error) (resultErr er
 		}
 	}
 	defer func() {
-		if resultErr == nil || snapper == nil {
+		if errors.Is(resultErr, persist.ErrUncertain) {
+			if a.FailClosed != nil {
+				_ = a.FailClosed()
+			}
+			return
+		}
+		if resultErr == nil || snapper == nil || !mutated {
 			return
 		}
 		rollbackCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := snapper.Restore(rollbackCtx, snap); err != nil {
+			if a.FailClosed != nil {
+				_ = a.FailClosed()
+			}
 			resultErr = errors.New("xray recovery required: catalog rollback failed")
 		}
 	}()
 	if err := mut(); err != nil {
 		return err
 	}
+	mutated = true
 	if a.Apply == nil {
 		return nil
 	}
@@ -202,6 +228,7 @@ func (a *API) serveServers(w http.ResponseWriter, r *http.Request) {
 			problem(w, 400, "invalid_request", "Invalid xray server payload.")
 			return
 		}
+		composeServerListen(&server)
 		if err := server.Validate(); err != nil {
 			problem(w, 422, "invalid_server", err.Error())
 			return
@@ -220,6 +247,26 @@ func (a *API) serveServers(w http.ResponseWriter, r *http.Request) {
 		if server.ID != strings.TrimPrefix(id, "/") {
 			problem(w, 409, "conflict", "Server ID does not match the URL.")
 			return
+		}
+		composeServerListen(&server)
+		// Merge the fields the dashboard cannot carry from the stored
+		// record (live witness: a rename of a TLS/WS server lost
+		// tlsCertRef/tlsKeyRef and the PUT failed validation with
+		// "TLS server requires a cert and key vault reference"). The
+		// dashboard shows digests only; the vault references, the
+		// transport/security settings it does not render, tags and
+		// timestamps are authoritative server-side, exactly like the
+		// WG peer's PSK-ref merge.
+		// The catalog interface carries no single-server getter; the
+		// listing is bounded (the installer cap) so the linear scan is
+		// the honest source.
+		if storeds, err := a.Catalog.ListServers(r.Context()); err == nil {
+			for i := range storeds {
+				if storeds[i].ID == server.ID {
+					mergeServerFromStored(&server, &storeds[i])
+					break
+				}
+			}
 		}
 		if err := server.Validate(); err != nil {
 			problem(w, 422, "invalid_server", err.Error())
@@ -265,6 +312,16 @@ func (a *API) serveUsers(w http.ResponseWriter, r *http.Request) {
 		if err := decodeJSON(r, &user); err != nil {
 			problem(w, 400, "invalid_request", "Invalid xray user payload.")
 			return
+		}
+		// Auto-provision the credential the dashboard cannot carry: the
+		// form sends name/serverId/enabled only, and Validate requires a
+		// credential reference, UUID or password (live witness: the
+		// editor's create was refused 422). The project-standard client
+		// identity is a UUID (the same credential the share-link export
+		// consumes); it is generated server-side and never round-trips
+		// through the dashboard.
+		if user.Credential == nil && user.UUID == "" && user.Password == "" {
+			user.UUID = newUUIDString()
 		}
 		if err := user.Validate(); err != nil {
 			problem(w, 422, "invalid_user", err.Error())
@@ -343,6 +400,16 @@ func (a *API) serveSubscriptions(w http.ResponseWriter, r *http.Request) {
 	}
 	id := strings.TrimPrefix(r.URL.Path, a.Prefix+"subscriptions")
 	switch {
+	case id == "" && r.Method == http.MethodGet:
+		subs, err := a.Catalog.ListSubscriptions(r.Context())
+		if err != nil {
+			problem(w, 503, "xray_unavailable", "Xray catalog rejected the subscription read.")
+			return
+		}
+		if subs == nil {
+			subs = []Subscription{}
+		}
+		writeJSON(w, 200, subs)
 	case id == "" && r.Method == http.MethodPost:
 		var sub Subscription
 		if err := decodeJSON(r, &sub); err != nil {
@@ -363,7 +430,7 @@ func (a *API) serveSubscriptions(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	default:
-		w.Header().Set("Allow", "POST, DELETE")
+		w.Header().Set("Allow", "GET, POST, DELETE")
 		problem(w, 405, "method_not_allowed", "Method is not supported for this subscription.")
 	}
 }
@@ -400,4 +467,83 @@ func decodeJSON(r *http.Request, v any) error {
 	dec := json.NewDecoder(strings.NewReader(string(body)))
 	dec.DisallowUnknownFields()
 	return dec.Decode(v)
+}
+
+// composeServerListen reconciles the split address/port form fields
+// with the Server.Listen host:port contract: a bare listen address
+// composes with the port field (the dashboard renders them as two
+// inputs); a full host:port passes through. IPv6 addresses in brackets
+// keep their form. (Live witness: the editor's create POSTed
+// listen="192.0.2.15" port=8443 and the handler refused it with
+// "expected host:port".)
+func composeServerListen(server *Server) {
+	if server.Listen == "" || server.Port == 0 {
+		return
+	}
+	if _, _, err := net.SplitHostPort(server.Listen); err == nil {
+		return // already host:port
+	}
+	if strings.Contains(server.Listen, ":") {
+		server.Listen = "[" + server.Listen + "]" + ":" + strconv.Itoa(server.Port)
+		return
+	}
+	server.Listen = server.Listen + ":" + strconv.Itoa(server.Port)
+}
+
+// mergeServerFromStored copies the dashboard-invisible fields from the
+// stored record into the incoming PUT body. The dashboard renders
+// digests only and cannot carry the vault references; the transport
+// and security settings it does not render, tags, flow and timestamps
+// are authoritative server-side. The operator-visible fields (name,
+// protocol, transport, security, listen, port, enabled) keep the PUT
+// values.
+func mergeServerFromStored(server, stored *Server) {
+	if server.TLSCertRef == nil {
+		server.TLSCertRef = stored.TLSCertRef
+	}
+	if server.TLSKeyRef == nil {
+		server.TLSKeyRef = stored.TLSKeyRef
+	}
+	if server.RealityKeyRef == nil {
+		server.RealityKeyRef = stored.RealityKeyRef
+	}
+	if server.ShortIDRef == nil {
+		server.ShortIDRef = stored.ShortIDRef
+	}
+	if server.RealityDest == "" {
+		server.RealityDest = stored.RealityDest
+	}
+	if len(server.RealitySNI) == 0 {
+		server.RealitySNI = stored.RealitySNI
+	}
+	if server.RealityPublicKey == "" {
+		server.RealityPublicKey = stored.RealityPublicKey
+	}
+	if server.Fingerprint == "" {
+		server.Fingerprint = stored.Fingerprint
+	}
+	if server.SSMethod == "" {
+		server.SSMethod = stored.SSMethod
+	}
+	if server.TransportSettings == nil {
+		server.TransportSettings = stored.TransportSettings
+	}
+	if len(server.Tags) == 0 {
+		server.Tags = stored.Tags
+	}
+	if server.CreatedAt.IsZero() {
+		server.CreatedAt = stored.CreatedAt
+	}
+}
+
+// newUUIDString generates a random RFC 4122 v4 UUID without external
+// dependencies (crypto/rand backed).
+func newUUIDString() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return ""
+	}
+	b[6] = (b[6] & 0x0f) | 0x40 // version 4
+	b[8] = (b[8] & 0x3f) | 0x80 // RFC 4122 variant
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }

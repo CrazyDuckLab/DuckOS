@@ -100,8 +100,26 @@ func newTestClient(t *testing.T, fl *fakeLauncher, secretDir string) *LauncherCl
 	// Launcher's listen address is tcp://host:port
 	// (we listen on TCP because some macOS temp dirs
 	// reject AF_UNIX binds; the launcher is reached
-	// over a Unix socket in production).
-	c.SetSocketFn(func() string { return "tcp://" + addr })
+	// over a Unix socket in production). Under full-sweep
+	// parallel load a localhost TCP dial can transiently
+	// fail (ephemeral-port pressure), so the socket fn
+	// retries the dial with a short bounded backoff
+	// before surfacing the error — the retry lives in the
+	// test seam, not in the production client.
+	c.SetSocketFn(func() string {
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			conn, err := net.DialTimeout("tcp", strings.TrimPrefix(addr, "tcp://"), 500*time.Millisecond)
+			if err == nil {
+				_ = conn.Close()
+				return "tcp://" + addr
+			}
+			if time.Now().After(deadline) {
+				return "tcp://" + addr
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	})
 	c.SetSecretDir(secretDir)
 	return c
 }

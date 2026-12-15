@@ -24,14 +24,14 @@ type Lab struct {
 	t          testing.TB
 }
 
-// DefaultManagementBoundary returns the duck-dev-01
+// DefaultManagementBoundary returns the duck-lab-a
 // production boundary that every destructive test must
 // re-check before and after.
 func DefaultManagementBoundary() ManagementBoundary {
 	return ManagementBoundary{
 		Interface: "eth0",
-		Address:   "172.18.4.149/16",
-		Gateway:   "172.18.1.254",
+		Address:   "172.29.4.149/16",
+		Gateway:   "172.29.1.254",
 		SSHAlive:  true,
 	}
 }

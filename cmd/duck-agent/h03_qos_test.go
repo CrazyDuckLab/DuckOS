@@ -129,11 +129,12 @@ func TestH03ProductionOwnershipAndCrashRecovery(t *testing.T) {
 	}
 	child := exec.Command(binary, "-test.run=^TestH03CrashHelper$")
 	child.Env = append(os.Environ(), "DUCKOS_H03_CRASH_DIR="+dir)
-	if err := child.Run(); err == nil {
+	childOutput, childErr := child.CombinedOutput()
+	if childErr == nil {
 		t.Fatal("crash helper unexpectedly completed")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "mutated")); err != nil {
-		t.Fatal("child did not reach real runtime mutation")
+		t.Fatalf("child did not reach real runtime mutation: %v %s", childErr, childOutput)
 	}
 	host, err = enableQoSService(dir)
 	if err != nil {
@@ -176,8 +177,9 @@ func TestH03CrashHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	host, err := os.Readlink("/proc/1/ns/net")
-	if err != nil || self == host {
-		t.Fatal("refusing host namespace")
+	witness := os.Getenv("TASK_HOST_NETNS")
+	if (err == nil && self == host) || (err != nil && (!strings.HasPrefix(witness, "net:[") || !strings.HasSuffix(witness, "]") || witness == self)) {
+		t.Fatal("refusing kernel mutation without non-host namespace evidence")
 	}
 	r, err := qos.OpenOwnedRunner(dir, h03CrashExecutor{ExecRunner: qos.NewExecRunner("/sbin/tc"), marker: filepath.Join(dir, "mutated")})
 	if err != nil {

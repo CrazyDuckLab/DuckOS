@@ -94,6 +94,18 @@ func decodePrivateRoutes(raw []byte, family string, tables map[int]bool) ([]Kern
 		if err != nil || (scope != 0 && scope != 253) {
 			return nil, errors.New("unsupported route scope")
 		}
+		// CA-014: an IPv6 route without an explicit metric field is
+		// not a faithful inventory entry. The decoder must not
+		// synthesize metric 0 from the absent field — the recovery
+		// validator (KernelRoute.validate) refuses IPv6 metric 0, and
+		// a decode that accepted what recovery refuses would make the
+		// rollback capture fail on state the inventory itself
+		// admitted. IPv4 keeps the 0 default: real IPv4 readbacks
+		// legitimately omit the metric and the validator accepts
+		// metric 0 for that family.
+		if _, hasMetric := object["metric"]; !hasMetric && family == "ipv6" {
+			return nil, errors.New("ipv6 route without an explicit metric")
+		}
 		metric, err := routeNumber(object["metric"], 0)
 		if err != nil || metric < 0 || metric > 2147483647 {
 			return nil, errors.New("invalid route metric")

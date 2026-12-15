@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/CrazyDuckLab/DuckOS/pkg/buildinfo"
 	"os"
 	"regexp"
 	"sort"
@@ -316,7 +317,14 @@ type Orchestrator struct {
 	workflowPath    string
 	workflowLock    *os.File
 	workflowPending bool
+	// runningVersion is the version of the binary that constructed
+	// the orchestrator; the downgrade admission guard compares the
+	// signed manifest target against it.
+	runningVersion string
 }
+
+// runningVersionLocked returns the running build version.
+func (o *Orchestrator) runningVersionLocked() string { return o.runningVersion }
 
 // NewOrchestrator wires the dependencies and
 // returns an Orchestrator with empty state.
@@ -324,7 +332,7 @@ func NewOrchestrator(store ReleaseStorage, keys []ed25519.PublicKey, arch string
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Orchestrator{store: store, keys: keys, arch: arch, clock: clock, state: State{Channel: ChannelStable, Policy: PolicyNotify, History: []HistoryEntry{}}}
+	return &Orchestrator{store: store, keys: keys, arch: arch, clock: clock, state: State{Channel: ChannelStable, Policy: PolicyNotify, History: []HistoryEntry{}}, runningVersion: buildinfo.Version}
 }
 
 // SetState hydrates the orchestrator from a

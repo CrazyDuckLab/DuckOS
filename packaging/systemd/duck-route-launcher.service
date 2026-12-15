@@ -1,0 +1,44 @@
+[Unit]
+Description=DuckOS scoped route launcher
+Documentation=file:///usr/share/doc/duckos/README.md
+After=systemd-modules-load.service
+After=duck-agent.service
+PartOf=duck-agent.service
+
+[Service]
+Type=simple
+ExecStart=/opt/duckos/current/bin/duck-route-launcher --listen /run/duckos-agent/route-launcher.sock --agent-uid=0
+Restart=on-failure
+RestartSec=2s
+StartLimitBurst=10
+StartLimitIntervalSec=60
+
+# Privilege model: exactly CAP_NET_ADMIN over the policy-routing
+# surface, nothing else. The launcher validates every operation
+# against the closed allowlist (private tables 10000-10999, rule
+# priority band 20000-21998) before touching the kernel; the main
+# table is unreachable by construction.
+User=root
+Group=root
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RuntimeDirectory=
+ReadWritePaths=/run/duckos-agent
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

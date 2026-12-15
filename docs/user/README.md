@@ -1,12 +1,14 @@
 # DuckOS V1 — User Guide
 
-This directory is the human-facing user guide for the DuckOS V1 beta.
+This directory is the human-facing user guide for the DuckOS v1.0.0.
 It focuses on what each area does, the common workflow, the key
 concepts, the warnings, and the related pages.
 
 The guide is intentionally concise. Use [`docs/architecture.md`](../architecture.md)
 and [`docs/architecture/adr/`](../adr/) for design rationale, and
 [`docs/security-model.md`](../security-model.md) for the safety invariants.
+
+[Краткое руководство на русском языке](quick-start-ru.md)
 
 ## Reading order for a new administrator
 

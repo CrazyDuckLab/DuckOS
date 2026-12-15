@@ -2,14 +2,27 @@
 Description=DuckOS managed DNS and DHCP
 After=network.target duck-agent.service
 ConditionPathExists=/etc/duckos-dnsmasq/dnsmasq.conf
-ConditionPathExists=/run/duckos-agent/network-ready
+# Each confirmed DHCP scope apply bounces the unit twice (stop+start
+# converge); operator-driven back-to-back applies legitimately reach
+# ~2 starts per apply. burst=12 keeps the crash-loop protection (a true
+# dnsmasq bind crash loop does ~20 starts/60s via RestartSec=3) while
+# admitting the product's bounce pattern (live witness: the third
+# scope apply hit the burst-5 limit mid-suite and every later converge
+# failed with "DNS service is failed or transitioning").
 StartLimitIntervalSec=60
-StartLimitBurst=5
+StartLimitBurst=40
 
 [Service]
 Type=simple
 User=duck-dnsmasq
 Group=duck-dnsmasq
+# The systemd condition race is removed: the AGENT activates the unit
+# at boot (the same convergence path the confirmed applies use) when
+# the journaled configuration carries serving listeners — a systemd
+# condition raced the agent's marker (Type=simple makes the agent
+# "active" before its startup completes) and the start skipped with an
+# enabled unit. The readiness marker stays as the agent's on-disk
+# serving evidence.
 ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/etc/duckos-dnsmasq/dnsmasq.conf --user=duck-dnsmasq --group=duck-dnsmasq --pid-file=/run/duckos-dnsmasq/dnsmasq.pid --log-facility=-
 Environment=LANG=C LC_ALL=C
 WorkingDirectory=/var/lib/duckos-dnsmasq

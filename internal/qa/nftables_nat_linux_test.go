@@ -288,7 +288,7 @@ func TestNftablesNATHairpin(t *testing.T) {
 	// LAN IP) MUST come before the generic `masquerade`
 	// rule, otherwise `masquerade` rewrites the source
 	// first and the SNAT's `ip saddr 10.110.0.1` match
-	// no longer fires. Verified empirically on duck-dev-01:
+	// no longer fires. Verified empirically on duck-lab-a:
 	// with the wrong order, the masquerade counter ticked
 	// and the SNAT counter stayed at 0.
 	rs := `table ip nat {

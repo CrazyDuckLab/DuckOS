@@ -29,7 +29,7 @@ func ownerTest(t *testing.T, s *Service) string {
 	if _, err := s.Enroll("owner", testPassword); err != nil {
 		t.Fatal(err)
 	}
-	token, _, err := s.Login("owner", testPassword)
+	token, _, err := s.Login("owner", testPassword, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestEnrollmentPersistenceAndSessionRestart(t *testing.T) {
 	if _, err = s.Current(token); !errors.Is(err, ErrUnauthorized) {
 		t.Fatal("session survived restart")
 	}
-	if _, _, err = s.Login("owner", testPassword); err != nil {
+	if _, _, err = s.Login("owner", testPassword, ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -67,7 +67,7 @@ func TestRBACAndLastOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reader, _, err := s.Login("reader", testPassword)
+	reader, _, err := s.Login("reader", testPassword, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestRBACAndLastOwner(t *testing.T) {
 	if _, err = s.Current(reader); !errors.Is(err, ErrUnauthorized) {
 		t.Fatal("disabled user kept session")
 	}
-	if _, _, err = s.Login("reader", testPassword); !errors.Is(err, ErrUnauthorized) {
+	if _, _, err = s.Login("reader", testPassword, ""); !errors.Is(err, ErrUnauthorized) {
 		t.Fatal("disabled user logged in")
 	}
 }
@@ -109,7 +109,7 @@ func TestSessionExpiryAndRevocation(t *testing.T) {
 	if _, err = s.Current(token); !errors.Is(err, ErrUnauthorized) {
 		t.Fatal("idle session accepted")
 	}
-	token, session, err = s.Login("owner", testPassword)
+	token, session, err = s.Login("owner", testPassword, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,22 +147,25 @@ func TestPasswordsAndUserProjection(t *testing.T) {
 	if _, err = s.Current(owner); !errors.Is(err, ErrUnauthorized) {
 		t.Fatal("password change did not revoke session")
 	}
-	if _, _, err = s.Login("owner", testPassword); !errors.Is(err, ErrUnauthorized) {
+	if _, _, err = s.Login("owner", testPassword, ""); !errors.Is(err, ErrUnauthorized) {
 		t.Fatal("old password still accepted")
 	}
-	if _, _, err = s.Login("owner", testPassword+"new"); err != nil {
+	if _, _, err = s.Login("owner", testPassword+"new", ""); err != nil {
 		t.Fatal(err)
 	}
 }
 func TestLoginBoundedAndUnknownUser(t *testing.T) {
 	s, _ := serviceTest(t)
 	ownerTest(t, s)
-	if _, _, err := s.Login("unknown", testPassword); !errors.Is(err, ErrUnauthorized) {
+	if _, _, err := s.Login("unknown", testPassword, ""); !errors.Is(err, ErrUnauthorized) {
 		t.Fatal(err)
 	}
-	s.attempts = 10
-	if _, _, err := s.Login("owner", testPassword); !errors.Is(err, ErrRateLimited) {
-		t.Fatal("login budget not enforced")
+	// CA-002: the global CPU admission bound (deliberately generous)
+	// still engages; the per-source failure budget is tested in
+	// login_budget_test.go.
+	s.attempts = loginAdmissionPerMinute
+	if _, _, err := s.Login("owner", testPassword, ""); !errors.Is(err, ErrRateLimited) {
+		t.Fatal("login admission bound not enforced")
 	}
 	for _, role := range []Role{Owner, NetworkAdmin, Helpdesk, Reception, ReadOnly, Role("attacker")} {
 		if Allowed(role, Permission("unknown.operation")) {

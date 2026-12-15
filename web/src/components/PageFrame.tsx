@@ -15,6 +15,8 @@
  */
 import { type ReactNode } from "react";
 import { v4t, v4Messages } from "../i18n/v4-strings";
+import { pageName, pageQuestion } from "../i18n/page-strings";
+import { useLocale } from "../i18n/useLocale";
 import type { Locale, Messages } from "../i18n/messages";
 import { messages as legacyMessages, t as legacyT } from "../i18n/messages";
 import type { PageMeta } from "../pages/registry";
@@ -40,8 +42,10 @@ export function V4PageFrame({
   actions?: ReactNode;
   children: ReactNode;
 }) {
-  const heading = title ?? (page ? page.name : "");
-  const sub = subtitle ?? (page ? page.question : "");
+  const hookLocale = useLocale();
+  const effectiveLocale = locale ?? hookLocale;
+  const heading = title ?? (page ? pageName(effectiveLocale, page) : "");
+  const sub = subtitle ?? (page ? pageQuestion(effectiveLocale, page) : "");
   void locale;
   void status;
   return (
@@ -105,11 +109,7 @@ interface LegacyPageFrameProps {
  * pill row.
  */
 export function PageFrame(props: LegacyPageFrameProps) {
-  const locale =
-    typeof document !== "undefined"
-      ? ((document.documentElement.getAttribute("data-locale") as Locale) ??
-        "en")
-      : "en";
+  const locale = useLocale();
   const meta: Array<{ label: string; tone?: "muted" | "warn" | "bad" }> = [];
   if (!props.page.implemented) {
     meta.push({ label: v4t(locale, "pageMeta.designOnly"), tone: "warn" });
@@ -124,8 +124,8 @@ export function PageFrame(props: LegacyPageFrameProps) {
   void props.bundle;
   return (
     <div className="v4-page">
-      <h1 className="v4-page-title">{props.page.name}</h1>
-      <p className="v4-page-subtitle">{props.page.question}</p>
+      <h1 className="v4-page-title">{pageName(locale, props.page)}</h1>
+      <p className="v4-page-subtitle">{pageQuestion(locale, props.page)}</p>
       <div className="v4-page-meta">
         {meta.map((m, i) => (
           <span

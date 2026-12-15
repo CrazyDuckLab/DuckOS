@@ -47,7 +47,7 @@ func TestNetworkPreviewUsesRealEngineAndRoleBoundary(t *testing.T) {
 	if _, err = s.Enroll("owner", password); err != nil {
 		t.Fatal(err)
 	}
-	owner, _, err := s.Login("owner", password)
+	owner, _, err := s.Login("owner", password, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestNetworkPreviewUsesRealEngineAndRoleBoundary(t *testing.T) {
 			if _, err = s.CreateUser(owner, name, password, role); err != nil {
 				t.Fatal(err)
 			}
-			token, _, err = s.Login(name, password)
+			token, _, err = s.Login(name, password, "")
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -66,13 +66,13 @@ func TestOwnerRecoveryLifecycle(t *testing.T) {
 	if s.Enrolled() {
 		t.Fatal("recovery must reopen enrollment")
 	}
-	if _, _, err = s.Login("owner", testPassword); !errors.Is(err, ErrUnauthorized) {
+	if _, _, err = s.Login("owner", testPassword, ""); !errors.Is(err, ErrUnauthorized) {
 		t.Fatal("old password accepted", err)
 	}
 	if _, err = s.Current(token); !errors.Is(err, ErrUnauthorized) {
 		t.Fatal("old token accepted", err)
 	}
-	if _, _, err = s.Login("reader", testPassword); err != nil {
+	if _, _, err = s.Login("reader", testPassword, ""); err != nil {
 		t.Fatal("unrelated user lost", err)
 	}
 	if _, err = s.Enroll("reader", testPassword); err == nil {
@@ -81,7 +81,7 @@ func TestOwnerRecoveryLifecycle(t *testing.T) {
 	if _, err = s.Enroll("new-owner", testPassword); err != nil {
 		t.Fatal(err)
 	}
-	newToken, _, err := s.Login("new-owner", testPassword)
+	newToken, _, err := s.Login("new-owner", testPassword, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestOwnerRecoveryLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if _, _, err = s.Login("new-owner", testPassword); err != nil {
+	if _, _, err = s.Login("new-owner", testPassword, ""); err != nil {
 		t.Fatal("new credentials not durable", err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"sync"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/CrazyDuckLab/DuckOS/internal/agent"
 	"github.com/CrazyDuckLab/DuckOS/internal/network"
+	"github.com/CrazyDuckLab/DuckOS/internal/safeapply"
 	"github.com/CrazyDuckLab/DuckOS/internal/state"
 )
 
@@ -160,8 +162,26 @@ func (n *Networking) runWatch() {
 			return
 		case <-ticker.C:
 			snap, err := n.store.Snapshot()
-			if err == nil && snap.Pending != nil {
+			if err != nil {
+				continue
+			}
+			if snap.Pending != nil {
 				_, _ = n.Status(n.ctx)
+				continue
+			}
+			// Startup adoption retry (fresh-install witness 51286a3):
+			// bootstrap adoption runs once and loses the race when the
+			// Agent is still starting — the journal then sits on the
+			// placeholder Current forever (config surfaces conflict).
+			// While no committed work exists, keep retrying the same
+			// SeedCurrent contract every tick; SeedCurrent itself
+			// refuses once history or a committed outcome exists.
+			if len(snap.History) == 0 {
+				if remote, err := n.remoteStatus(n.ctx); err == nil && remote.Current.ID != "" && remote.Current.ID != snap.Current.ID {
+					if err := n.store.SeedCurrent(remote.Current); err != nil {
+						fmt.Fprintf(os.Stderr, "engine: watch SeedCurrent failed: %v\n", err)
+					}
+				}
 			}
 		}
 	}
@@ -207,6 +227,8 @@ func (n *Networking) Apply(ctx context.Context, candidate json.RawMessage, expec
 		return state.Transaction{}, err
 	}
 	if remote.Current.ID != expected || (remote.Pending != nil && remote.Pending.ID != tx.ID) || (remote.Job.Phase == "preflight" && remote.Job.RequestID != tx.ID) {
+		log.Printf("config-apply conflict tx=%.12s expected=%.12s agent-current=%.12s agent-pending=%v agent-job=%s/%.12s",
+			tx.ID, expected, remote.Current.ID, remote.Pending != nil, remote.Job.Phase, remote.Job.RequestID)
 		_ = n.store.Reconcile(state.Outcome{TransactionID: tx.ID, Before: tx.Before, Candidate: tx.Candidate.ID, Result: "rolled-back", CompletedAt: time.Now().UTC()})
 		return state.Transaction{}, state.ErrConflict
 	}
@@ -215,23 +237,29 @@ func (n *Networking) Apply(ctx context.Context, candidate json.RawMessage, expec
 			return state.Transaction{}, err
 		}
 		tx.Phase = state.Applying
-	}
-	// If the transaction is already in-flight or completed
-	// (a retried Prepare that found the prior submission
-	// committed or rolled-back), the canonical journal is
-	// already the source of truth; no further Agent IPC is
-	// needed. The Engine only fires the Agent POST for a
-	// freshly admitted transaction.
-	if tx.Phase != state.Applying {
+	} else {
+		// An already-executing pending surfaced by the idempotent dedup
+		// (same requestID admitted by an earlier call) must never be
+		// replayed: this call carries no new admission decision and the
+		// Agent owns exactly-once execution. Reconciliation keeps
+		// driving the pending to its durable terminal.
 		return tx, nil
 	}
 	input := agent.NetworkApply{RequestID: tx.ID, ExpectedRevision: expected, Candidate: tx.Candidate.Config, Actor: actor, Reason: reason, ConfirmSeconds: window, CreatedAt: tx.Candidate.CreatedAt}
+	// The submission runs on the coordinator's own long-lived context,
+	// but the caller's forwarded identity must ride it: capture the
+	// token here and bind it onto the submission context.
+	token, _ := forwardedToken(ctx)
+	callCtx := n.ctx
+	if token != "" {
+		callCtx = context.WithValue(n.ctx, tokenContextKey{}, token)
+	}
 	n.requests.Add(1)
 	go func() {
 		defer n.requests.Done()
 		// Exactly one submission. Reconciliation polls Agent after any response,
 		// including a lost acknowledgement; it never blindly replays a write.
-		_, _ = n.call(n.ctx, "apply", input)
+		_, _ = n.call(callCtx, "apply", input)
 	}()
 	return tx, nil
 }
@@ -265,6 +293,29 @@ func (n *Networking) Confirm(ctx context.Context, id string) error {
 func (n *Networking) Rollback(ctx context.Context, id string) error {
 	return n.control(ctx, id, "rollback")
 }
+
+// admissionAbsenceGrace is how long the Engine waits after admission
+// before an operator rollback may treat a validated Agent receipt with
+// no record of the transaction as proof of non-admission. Within the
+// grace the submission may still be settling on the Agent; after it,
+// any real admission is durably visible (the Agent journals the
+// transaction before any host effect).
+var admissionAbsenceGrace = 65 * time.Second
+
+// agentJobActive reports whether the Agent's bounded progress shows a
+// still-running job for the transaction — an active preflight, capture
+// or apply refuses cancellation.
+func agentJobActive(job safeapply.Job, id string) bool {
+	if job.RequestID != id {
+		return false
+	}
+	switch job.Phase {
+	case "", "failed", "resolved":
+		return false
+	}
+	return true
+}
+
 func (n *Networking) control(ctx context.Context, id, operation string) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -278,11 +329,67 @@ func (n *Networking) control(ctx context.Context, id, operation string) error {
 	if snap.Pending == nil || snap.Pending.ID != id {
 		return state.ErrConflict
 	}
-	data, err := n.call(ctx, operation, map[string]string{"transactionId": id})
-	if err != nil {
-		return err
+	skipAgentCall := false
+	if operation == "rollback" {
+		// Terminal-outcome contract, operator branch (P1): with a validated
+		// Agent receipt that holds no record of this admission, a live
+		// rollback op would only 409 — the Agent never admitted the
+		// request. After the grace period the absence is durable proof of
+		// non-admission (the Agent journals every admission before any
+		// host effect). The operator's forwarded authority — carried on
+		// ctx by the public API, never the engine's background context —
+		// asks the Agent to persist the admission tombstone, and the
+		// receipt is then adopted below like any other outcome. If the
+		// base revision moved on, the Agent journal cannot record a
+		// refusal against the original admission anymore; the operator's
+		// authenticated request then records the engine-side terminal
+		// directly: no agent record plus a moved base proves the
+		// transaction never reached the host.
+		remote, err := n.remoteStatus(ctx)
+		if err != nil {
+			return err
+		}
+		p := snap.Pending
+		receipt := false
+		for _, o := range remote.Outcomes {
+			if o.TransactionID == id {
+				receipt = true
+				break
+			}
+		}
+		if !receipt && remote.Pending == nil && !agentJobActive(remote.Job, id) && time.Since(p.Candidate.CreatedAt) >= admissionAbsenceGrace {
+			if remote.Current.ID == p.Before {
+				input := agent.NetworkApply{RequestID: p.ID, ExpectedRevision: p.Before, Candidate: p.Candidate.Config, Actor: p.Candidate.Actor, Reason: p.Candidate.Reason, ConfirmSeconds: 120, CreatedAt: p.Candidate.CreatedAt}
+				if _, err := n.call(ctx, "cancel-admission", input); err != nil {
+					return fmt.Errorf("admission cancel refused; transaction remains %s", p.Phase)
+				}
+				skipAgentCall = true
+			} else {
+				// The base moved and the Agent journal holds no record of
+				// this transaction. Bounded retention, a host reset or a
+				// reinstall can all produce that single absence — none of
+				// them PROVES the transaction never reached the host, so
+				// no terminal is minted here (a fabricated rolled-back
+				// would lie if the candidate is actually live). The
+				// pending keeps its verifiable phase; the background
+				// reconcile publishes recovery-required while this
+				// divergence stands, and only a real Agent receipt
+				// resolves it.
+				return fmt.Errorf("agent holds no record of %s and its base moved to %s; transaction remains %s pending operator recovery", id, shortRev(remote.Current.ID), p.Phase)
+			}
+		} else if receipt {
+			// The Agent's journal already answers for this identity; do
+			// not ask it to roll back a transaction it no longer holds.
+			skipAgentCall = true
+		}
 	}
-	_ = data
+	if !skipAgentCall {
+		data, err := n.call(ctx, operation, map[string]string{"transactionId": id})
+		if err != nil {
+			return err
+		}
+		_ = data
+	}
 	// Poll the Agent's status until the canonical journal is
 	// reconciled — the Agent's control handler runs the actual
 	// rollback/confirm in a goroutine; we must wait for the
@@ -326,10 +433,39 @@ func (n *Networking) reconcile(remote agent.NetworkStatus) error {
 		if o.Result == "committed" {
 			want = o.Candidate
 		}
-		if remote.Current.ID != want || remote.Pending != nil {
+		if remote.Pending != nil {
 			return state.ErrConflict
 		}
+		if remote.Current.ID != want {
+			// Delayed delivery: the receipt is retained while later
+			// transactions moved the live current. A durable rolled-back
+			// decision is adoptable as-is (it advances nothing); a
+			// committed decision cannot be adopted without falsifying
+			// the journal Current (the candidate is no longer the live
+			// revision), so the divergence phase is published and only
+			// the receipt itself remains the evidence.
+			if o.Result == "rolled-back" {
+				return n.store.Reconcile(o)
+			}
+			if p.Phase != state.RecoveryRequired {
+				if err := n.walkToRecoveryRequired(p.ID, p.Phase); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
 		return n.store.Reconcile(o)
+	}
+	// Divergence phase publication: evaluate BEFORE the base-equality
+	// conflict so a moved base publishes recovery-required instead of an
+	// unresolvable status error. See divergenceApplies for the picture.
+	if remote.Current.ID != p.Before && time.Since(p.Candidate.CreatedAt) >= admissionAbsenceGrace && n.divergenceApplies(remote, p) {
+		if p.Phase != state.RecoveryRequired {
+			if err := n.walkToRecoveryRequired(p.ID, p.Phase); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	if remote.Current.ID != p.Before {
 		return state.ErrConflict
@@ -365,16 +501,69 @@ func (n *Networking) reconcile(remote agent.NetworkStatus) error {
 		}
 		return nil
 	}
-	// Absence is not an abort receipt. Ask Agent to persist an admission
-	// tombstone while holding its worker lock. This is idempotent cancellation,
-	// never a retry of apply. A still-active preflight refuses cancellation.
-	failed := remote.Job.RequestID == p.ID && remote.Job.Phase == "failed"
-	if failed || time.Since(p.Candidate.CreatedAt) > 65*time.Second {
-		input := agent.NetworkApply{RequestID: p.ID, ExpectedRevision: p.Before, Candidate: p.Candidate.Config, Actor: p.Candidate.Actor, Reason: p.Candidate.Reason, ConfirmSeconds: 120, CreatedAt: p.Candidate.CreatedAt}
-		_, _ = n.call(n.ctx, "cancel-admission", input)
-		// Only a subsequent status receipt authorizes canonical reconciliation.
-	}
+	// No durable Agent receipt for this transaction: absence is never an
+	// abort receipt, and the engine's background loop holds no operator
+	// authority to mint one (P1 terminal-outcome contract). The pending
+	// keeps its last verifiable phase until the Agent's journal yields a
+	// matching receipt, or an operator resolves the admission through the
+	// authenticated control path (Networking.Rollback). An active or
+	// failed in-memory job is progress, not evidence of a host outcome.
+	//
 	return nil
+}
+
+// divergenceApplies reports whether the validated Agent status shows
+// the recordless-divergence picture: no outcome for the pending, no
+// agent-side pending, no running job, and a base that moved. The
+// candidate observed live without our receipt is the same divergence —
+// revision ids are content digests, so a byte-identical candidate
+// committed by another transaction presents the identical picture.
+// Neither case proves OUR transaction's outcome (retention eviction,
+// host reset and reinstall all present it), so nothing terminal is
+// minted; recovery-required is the publishable factual phase.
+func (n *Networking) divergenceApplies(remote agent.NetworkStatus, p *state.Transaction) bool {
+	if remote.Pending != nil || agentJobActive(remote.Job, p.ID) {
+		return false
+	}
+	for _, o := range remote.Outcomes {
+		if o.TransactionID == p.ID {
+			return false
+		}
+	}
+	return true
+}
+
+// walkToRecoveryRequired steps the canonical pending through the legal
+// single-step edges to the recovery-required phase.
+func (n *Networking) walkToRecoveryRequired(id string, phase state.Phase) error {
+	for {
+		next := nextPhaseTowards(phase, state.RecoveryRequired)
+		if next == "" {
+			return nil
+		}
+		if err := n.store.Transition(id, next, time.Time{}); err != nil {
+			return err
+		}
+		s, err := n.store.Snapshot()
+		if err != nil {
+			return err
+		}
+		if s.Pending == nil {
+			return nil
+		}
+		phase = s.Pending.Phase
+		if phase == state.RecoveryRequired {
+			return nil
+		}
+	}
+}
+
+// shortRev bounds a revision id for operator-facing messages.
+func shortRev(id string) string {
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
 }
 
 // reconcileFromOutcome lets the Config surface ask the
@@ -474,6 +663,12 @@ func (n *Networking) call(ctx context.Context, operation string, input any) ([]b
 	}
 	if input != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	// The Agent re-authorizes the mutation operations against the
+	// forwarded operator identity; an unauthenticated mutation is
+	// refused there (F3). Reads stay on the root-only IPC surface.
+	if token, ok := forwardedToken(ctx); ok {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	response, err := n.client.Do(req)
 	if err != nil {

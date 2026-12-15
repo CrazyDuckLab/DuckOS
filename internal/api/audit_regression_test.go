@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -19,7 +20,19 @@ type auditConfigEngine struct {
 	cfg *engine.Config
 }
 
+func (e *auditConfigEngine) CellularProxy(_ context.Context, _, _ string, _ string, _ io.Reader) (int, []byte, string, error) {
+	return 404, []byte(`{}`), "application/json", nil
+}
+
 func (e *auditConfigEngine) Config() *engine.Config { return e.cfg }
+
+func (e *auditConfigEngine) BackupExport(context.Context, string, string, []byte) (int, []byte, string, error) {
+	return 503, []byte(`{"error":{"code":"agent_unavailable","message":"not wired in this test"}}`), "application/json", nil
+}
+
+func (e *auditConfigEngine) BackupRestoreOp(context.Context, string, string, []byte) (int, []byte, string, error) {
+	return 503, []byte(`{"error":{"code":"agent_unavailable","message":"not wired in this test"}}`), "application/json", nil
+}
 
 func TestAuditConfiguredJournalRemainsAuthenticatedAndFailClosed(t *testing.T) {
 	dir := t.TempDir()
@@ -50,7 +63,7 @@ func TestAuditConfiguredJournalRemainsAuthenticatedAndFailClosed(t *testing.T) {
 	if _, err = identities.Enroll("owner", "Synthetic audit password 2026!"); err != nil {
 		t.Fatal(err)
 	}
-	token, _, err := identities.Login("owner", "Synthetic audit password 2026!")
+	token, _, err := identities.Login("owner", "Synthetic audit password 2026!", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +121,7 @@ func TestAuditObjectsAcceptSessionNotBootstrap(t *testing.T) {
 	if _, err = s.Enroll("owner", "Synthetic audit password 2026!"); err != nil {
 		t.Fatal(err)
 	}
-	token, _, err := s.Login("owner", "Synthetic audit password 2026!")
+	token, _, err := s.Login("owner", "Synthetic audit password 2026!", "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,6 +18,18 @@ const ROUTES = readFileSync(
   .map((r) => r.trim())
   .filter((r) => r.length > 0 && r.startsWith("/"));
 
+// CA-010: the app navigates by canonical hash routing
+// (AppShell readHash listens to hashchange; pushState is a no-op for
+// it), and the smoke must prove the SELECTED route rendered — the
+// page heading must match the registry title for that route, not the
+// System Overview fallback. The mapping is generated from the
+// registry and kept in sync by a vitest parity check.
+const ROUTE_TITLES = readFileSync(
+  resolve(__dirname, "../fixtures/route-titles.json"),
+  "utf8",
+);
+const TITLE_BY_ROUTE = JSON.parse(ROUTE_TITLES);
+
 if (ROUTES.length !== 99) {
   throw new Error(
     `Expected 99 routes from registry, got ${ROUTES.length}. Update fixtures/all-routes.txt.`,
@@ -48,13 +60,14 @@ async function visit(page, route, label) {
   page.on("console", onConsole);
   page.on("response", onResponse);
 
+  const expectedTitle = TITLE_BY_ROUTE[route] && TITLE_BY_ROUTE[route].title;
+
   try {
     if (label === "cold") {
-      await page.goto(route, { waitUntil: "domcontentloaded", timeout: 20_000 });
+      await page.goto(`/#${route}`, { waitUntil: "domcontentloaded", timeout: 20_000 });
     } else {
       await page.evaluate((r) => {
-        history.pushState({}, "", r);
-        window.dispatchEvent(new PopStateEvent("popstate"));
+        window.location.hash = "#" + r;
       }, route);
     }
     await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => {});
@@ -82,6 +95,29 @@ async function visit(page, route, label) {
         consoleErrors,
         failedRequests,
       };
+    }
+    // The selected route must render its own page: the heading has to
+    // match the registry title for this route. A route that renders
+    // the System Overview fallback (or anything else) is a failure —
+    // this is the property that keeps the smoke honest about which
+    // page actually loaded.
+    if (expectedTitle) {
+      const heading = (
+        await page
+          .locator("h1")
+          .first()
+          .innerText({ timeout: 5_000 })
+          .catch(() => "")
+      ).trim();
+      if (heading !== expectedTitle) {
+        return {
+          route,
+          label,
+          reason: `rendered "${heading}" instead of "${expectedTitle}"`,
+          consoleErrors,
+          failedRequests,
+        };
+      }
     }
     if (consoleErrors.length > 0 || failedRequests.length > 0) {
       return {
@@ -111,6 +147,31 @@ test.describe("V1 route smoke (99 routes, cold + client-nav)", () => {
   test.beforeAll(() => {
     if (!TEST_TOKEN) {
       throw new Error("DUCKOS_E2E_TOKEN (or .token) is required");
+    }
+  });
+
+  // CA-010: the anti-lie canary. A route that is not in the registry
+  // must never render a known page heading — if the fixture map lied
+  // (or the app rendered Overview for everything), the per-route
+  // assertions above fail; this case pins the negative direction.
+  test("an unknown route never renders a known page title", async ({
+    page,
+  }) => {
+    test.setTimeout(30_000);
+    await authenticate(page);
+    await page.goto("/#definitely/not/a/route", {
+      waitUntil: "domcontentloaded",
+      timeout: 20_000,
+    });
+    const heading = (
+      await page
+        .locator("h1")
+        .first()
+        .innerText({ timeout: 5_000 })
+        .catch(() => "")
+    ).trim();
+    for (const t of Object.values(TITLE_BY_ROUTE)) {
+      expect(heading).not.toBe(t.title);
     }
   });
 

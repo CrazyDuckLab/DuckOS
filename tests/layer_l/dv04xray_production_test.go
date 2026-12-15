@@ -26,7 +26,7 @@
 //	                      malformed UUID / agent-unavailable
 //	                      (no host) / missing xray binary
 //
-// The test runs against the duck-dev-01 Linux fixture.
+// The test runs against the duck-lab-a Linux fixture.
 // The xray binary lives at /tmp/duckos-test/xray/xray
 // (downloaded from the official GitHub releases; the
 // binary is statically linked and x86-64). The

@@ -72,6 +72,13 @@ func TestOwnedRollbackRestoresPreviousAndSurvivesCancellation(t *testing.T) {
 		if _, err := c.Apply(context.Background(), ownedPlan()); err != nil {
 			t.Fatal(err)
 		}
+		// F2 commit-confirmed contract: the baseline apply lands in the
+		// awaiting-confirm state and must be EXPLICITLY confirmed before
+		// the partial-failure scenario — the baseline is committed, and
+		// the guarded rollback below restores it.
+		if _, err := c.Confirm(context.Background()); err != nil {
+			t.Fatalf("confirm baseline: %v", err)
+		}
 		before, _ := f.Observe(context.Background(), "test0")
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()

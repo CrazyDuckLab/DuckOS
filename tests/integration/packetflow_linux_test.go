@@ -258,7 +258,7 @@ func TestRealLinuxTcpdumpCaptureInNetns(t *testing.T) {
 		dir := "/tmp/duckos-pcap-" + randomHex(4)
 		mustRunIn(t, nsServer, "mkdir", "-p", dir)
 		pcap := dir + "/cap.pcap"
-		cmd := exec.Command("ip", "netns", "exec", nsServer, "tcpdump", "-i", "veth1", "-U", "-w", pcap, "-c", "10", "icmp")
+		cmd := exec.Command("ip", "netns", "exec", nsServer, "tcpdump", "-Z", "root", "-i", "veth1", "-U", "-w", pcap, "-c", "10", "icmp")
 		if err := cmd.Start(); err != nil {
 			t.Fatalf("tcpdump start: %v", err)
 		}
@@ -281,7 +281,7 @@ func TestRealLinuxTcpdumpCaptureInNetns(t *testing.T) {
 			t.Fatal("tcpdump did not finish after 15 s")
 		}
 		// Inspect the pcap file with tcpdump -r.
-		got := runIn(t, nsServer, "tcpdump", "-r", pcap)
+		got := runIn(t, nsServer, "tcpdump", "-Z", "root", "-r", pcap)
 		if !strings.Contains(got, "ICMP") {
 			t.Fatalf("pcap does not contain ICMP packets: %s", got)
 		}
@@ -308,11 +308,12 @@ func TestRealLinuxTcpdumpCaptureInNetns(t *testing.T) {
 // respective ends.
 func withNetnsPair(t *testing.T, nsA, nsB, vethA, vethB, addrA, addrB string, fn func()) {
 	t.Helper()
+	requireDisposableNetwork(t)
 	if _, err := exec.LookPath("ip"); err != nil {
 		t.Skip("ip(8) is not available")
 	}
 	if os.Getuid() != 0 {
-		t.Skip("namespace tests require root; run with sudo")
+		t.Skip("namespace tests require the verified rootless isolation runner")
 	}
 	_ = exec.Command("ip", "netns", "del", nsA).Run()
 	_ = exec.Command("ip", "netns", "del", nsB).Run()

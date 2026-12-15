@@ -27,6 +27,7 @@ eval "$HELPER" >/dev/null
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/.xray_test.XXXXXX")
 trap 'rm -rf -- "$WORK"' EXIT
 mkdir -p "$WORK/xray-core"
+HELPER=${HELPER//\/opt\/duckos\/current/$WORK/current}
 # Upstream-pinned sha256 values for XTLS/Xray-core v26.3.27. These
 # are the trust anchor; if any upstream release changes them, the
 # install.sh pinned list MUST be updated alongside this test.
@@ -139,7 +140,7 @@ rm -f "$WORK/fake-usr/local/bin/xray"
 # helper with the test binary's real sha before calling install.
 fake_release() {
   local arch=$1
-  local r=$WORK/release-$arch
+  local r=$WORK/release-$arch-${2:-one}
   rm -rf "$r"
   mkdir -p "$r/xray-core"
   local bin content actual_sha
@@ -149,7 +150,7 @@ fake_release() {
     arm64) bin=Xray-linux-arm64-v8a ;;
     *) printf 'fake_release: bad arch %s\n' "$arch" >&2; return 1 ;;
   esac
-  content="fake-$arch-binary-content"
+  content="fake-$arch-binary-content-${2:-one}"
   printf '%s' "$content" > "$r/xray-core/$bin"
   actual_sha=$(sha256sum < "$r/xray-core/$bin" | awk '{print $1}')
   printf '%s  %s\n' "$actual_sha" "$bin" > "$r/xray-core/XRAY_CORE_SHA256SUMS"
@@ -232,63 +233,43 @@ for arch_pair in "amd64:Xray-linux-64:amd64" "armv7:Xray-linux-arm32-v7a:armhf" 
   export DUCKOS_TEST_ARCH=$dpkg_arch
   export DUCKOS_INSTALL_TEST_HARNESS=1
   export DUCKOS_INSTALL_SKIP_SMOKE=1
-  # The smoke test (command -v /usr/local/bin/xray; xray version)
-  # requires writing into real /usr/local/bin which a non-root test
-  # cannot do. The helper itself runs the smoke test BEFORE the
-  # install completes; we accept that the smoke test will report
-  # "not on PATH" in this harness and assert only the helper's
-  # side-effects (release-tree binary + /usr/local/bin symlink).
-  # A live re-install on the host VM exercises the smoke test.
-  out=$(install_xray_backend "$R" 2>&1 || true)
-  unset DUCKOS_TEST_ARCH
-  # Strip the smoke-test noise so the assert message is informative.
+  ln -sfn "$R" "$WORK/current"
   install_ok=
-  if [[ -x "$R/xray-core/xray" ]] \
-     && [[ -L "$WORK/fake-usr/local/bin/xray" ]] \
-     && [[ "$(readlink "$WORK/fake-usr/local/bin/xray")" = "$R/xray-core/xray" ]]; then
+  if out=$(install_xray_backend "$R" 2>&1) &&
+     [[ -x "$WORK/fake-usr/local/bin/xray" ]] &&
+     [[ "$(readlink "$WORK/fake-usr/local/bin/xray")" = "$WORK/current/xray-core/$bin" ]] &&
+     cmp -s "$R/xray-core/$bin" "$WORK/fake-usr/local/bin/xray"; then
     install_ok=1
   fi
+  unset DUCKOS_TEST_ARCH
   if [[ -n "$install_ok" ]]; then
     assert_pass "${arch}-installs-into-release-with-symlink"
   else
     # Debug: where is the symlink actually pointing?
     debug_link=$(readlink "$WORK/fake-usr/local/bin/xray" 2>&1 || echo "MISSING")
-    debug_bin=$(ls -la "$R/xray-core/xray" 2>&1 || echo "MISSING")
+    debug_bin=$(ls -la "$R/xray-core/$bin" 2>&1 || echo "MISSING")
     assert_fail "${arch}-installs-into-release-with-symlink (link=$debug_link bin=$debug_bin out=$out)"
   fi
 done
 
-# ---- rollback lifecycle: symlink tracks the latest install ----
-R_V1=$(fake_release amd64)
-V1_SHA=$(awk '{print $1}' "$R_V1/xray-core/XRAY_CORE_SHA256SUMS")
-R_V2=$(fake_release amd64)
-V2_SHA=$(awk '{print $1}' "$R_V2/xray-core/XRAY_CORE_SHA256SUMS")
+# Two different release trees. Activation and rollback change only current.
+R_V1=$(fake_release amd64 first)
+R_V2=$(fake_release amd64 second)
 patch_for_release "$R_V1"
 export DUCKOS_TEST_ARCH=amd64
-export DUCKOS_INSTALL_TEST_HARNESS=1
-export DUCKOS_INSTALL_SKIP_SMOKE=1
+ln -sfn "$R_V1" "$WORK/current"
 install_xray_backend "$R_V1" >/dev/null 2>&1
-patch_for_release "$R_V2"
-install_xray_backend "$R_V2" >/dev/null 2>&1
-# After install v2: symlink points at v2.
-pass_v2=
-[[ "$(readlink "$WORK/fake-usr/local/bin/xray")" = "$R_V2/xray-core/xray" ]] && pass_v2=1 || pass_v2=0
-# Simulate orchestrator: swap /opt/duckos/releases/current to v2.
-mkdir -p "$WORK/opt/duckos/releases"
-ln -sfn "$R_V2" "$WORK/opt/duckos/releases/current"
-# Simulate rollback: swap current back to v1. Symlink is now stale.
-ln -sfn "$R_V1" "$WORK/opt/duckos/releases/current"
-# Reinstall at v1 should re-target the symlink to v1.
-patch_for_release "$R_V1"
-install_xray_backend "$R_V1" >/dev/null 2>&1
-pass_v1=
-[[ "$(readlink "$WORK/fake-usr/local/bin/xray")" = "$R_V1/xray-core/xray" ]] && pass_v1=1 || pass_v1=0
+chmod 0755 "$R_V2/xray-core/Xray-linux-64"
+xray=$WORK/fake-usr/local/bin/xray
+for next in "$R_V2" "$R_V1"; do
+  ln -sfn "$next" "$WORK/current"
+  if [[ -x "$xray" ]] && cmp -s "$xray" "$next/xray-core/Xray-linux-64"; then
+    assert_pass "xray tracks $(basename "$next")"
+  else
+    assert_fail "xray failed to follow current to $(basename "$next")"
+  fi
+done
 unset DUCKOS_TEST_ARCH
-if [[ $pass_v2 -eq 1 ]] && [[ $pass_v1 -eq 1 ]]; then
-  assert_pass "rollback-symlink-tracks-latest-install"
-else
-  assert_fail "rollback-symlink-tracks-latest-install (v2=$pass_v2 v1=$pass_v1)"
-fi
 
 printf '\nSummary: %d pass, %d fail\n' "$PASS" "$FAIL"
 [[ "$FAIL" -eq 0 ]] || exit 1

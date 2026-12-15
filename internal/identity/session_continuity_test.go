@@ -25,7 +25,7 @@ func newEnrolledService(t *testing.T, username, password string) (*Service, Sess
 	if _, err := s.Enroll(username, password); err != nil {
 		t.Fatalf("Enroll: %v", err)
 	}
-	token, session, err := s.Login(username, password)
+	token, session, err := s.Login(username, password, "")
 	if err != nil {
 		t.Fatalf("Login: %v", err)
 	}

@@ -57,6 +57,50 @@ type ManagedRoutingAdapter struct {
 	// rather than silently dropping the rule. The production
 	// factory wires it from netlink; tests inject a synthetic.
 	liveLinks LiveLinkAdopter
+	// postFirewallApply runs after the firewall batch lands (the
+	// rendered table was destroyed and re-created, so any rules the
+	// agent owns inside the rendered input chain — the VXLAN underlay
+	// accepts — must be re-installed now). The composition root wires
+	// it to the vxlan underlay hook; failures are recorded, never
+	// fatal: the tunnel traffic surface stays honest either way.
+	postFirewallApply func()
+	// pppFiles / pppControl / pppSecrets are the dialer channel:
+	// owned artifact directory, systemd/xl2tpd convergence and the
+	// vault-backed secrets publisher. All three must be wired
+	// together; a configuration that dials PPP without a wired
+	// runtime is refused fail-closed in preflight.
+	pppFiles   *ArtifactDirectory
+	pppControl PPPController
+	pppSecrets PPPSecretsWriter
+	// dnsService converges the owned dnsmasq unit after the DNS
+	// artifact channel moved the configuration. Optional: without it
+	// the swapped dnsmasq.conf is durable but the running service is
+	// not converged, so production wiring must supply it together
+	// with the DNS artifacts.
+	dnsService DNSServiceControl
+	// dnsSyntaxCheck validates the rendered candidate against the
+	// dnsmasq parser before any live swap (F5). Nil refuses DNS
+	// changes fail-closed.
+	dnsSyntaxCheck dnsSyntaxCheckFn
+	// dnsBindabilityCheck refuses a candidate whose service ports are
+	// held by a foreign listener — BEFORE any effect (live witness: a
+	// distro dnsmasq.service on :53 turned the swap into a rollback
+	// with "local recovery required" for an external cause).
+	dnsBindabilityCheck dnsBindabilityCheckFn
+	routerService       RouterServiceControl
+	// routeLauncher is the scoped privileged route transport; it
+	// owns the fixed TPROXY local-route pair a general-UDP proxy
+	// candidate needs. Optional: a candidate that enables UDP proxy
+	// without it is refused fail-closed in preflight.
+	routeLauncher tproxyRouteTransport
+}
+
+// tproxyRouteTransport is the launcher seam the adapter needs (the
+// concrete client is injected by the agent composition root).
+type tproxyRouteTransport interface {
+	TProxyUp(ctx context.Context) error
+	TProxyDown(ctx context.Context) error
+	RouteShow(ctx context.Context, table int) (string, error)
 }
 
 // The management probe and boot-ordering guard are trusted Agent dependencies,
@@ -107,6 +151,15 @@ func NewManagedRoutingAdapter(privateAgentDirectory string, verifyManagement fun
 	return a, nil
 }
 
+// SetPostFirewallApply wires the callback the adapter runs after a
+// successful firewall batch (see the postFirewallApply field).
+func (a *ManagedRoutingAdapter) SetPostFirewallApply(fn func()) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.postFirewallApply = fn
+	return nil
+}
+
 // SetLiveLinkAdopter wires the host-kernel link snapshotter the
 // adoption boundary consults during preflight. The setter is the only
 // production entry point and is intentionally separate from the
@@ -127,6 +180,36 @@ func (a *ManagedRoutingAdapter) SetLiveLinkAdopter(adopter LiveLinkAdopter) erro
 	return nil
 }
 
+// AttachPPPRuntime wires the dialer channel. All three dependencies
+// are mandatory and must be provided together; passing a nil control
+// or secrets writer while the artifact directory stays returns an
+// error so a half-wired runtime can never be admitted silently.
+func (a *ManagedRoutingAdapter) AttachPPPRuntime(files *ArtifactDirectory, control PPPController, secrets PPPSecretsWriter) error {
+	if files == nil || control == nil || secrets == nil {
+		return errors.New("PPP runtime requires artifact directory, controller and secrets writer")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.pppFiles, a.pppControl, a.pppSecrets = files, control, secrets
+	return nil
+}
+
+// AttachDNSService wires the owned dnsmasq convergence into the adapter.
+// It must be attached together with the DNS artifacts: converging a
+// service without an artifact channel would restart against stale bytes.
+func (a *ManagedRoutingAdapter) AttachDNSService(control DNSServiceControl) error {
+	if control == nil {
+		return errors.New("DNS service control is required")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.dns == nil {
+		return errors.New("DNS service control requires attached DNS artifacts")
+	}
+	a.dnsService = control
+	return nil
+}
+
 func (a *ManagedRoutingAdapter) Close() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -141,6 +224,32 @@ func (a *ManagedRoutingAdapter) Close() error {
 // but must move in lockstep with managed network changes: the Safe Apply
 // transaction covers both so a partial apply cannot leave the host with
 // a stale dnsmasq configuration.
+// SetDNSBindabilityCheck wires the port-bindability preflight seam;
+// production uses CheckDNSMasqBindability (see dns_bindability.go).
+func (a *ManagedRoutingAdapter) SetDNSBindabilityCheck(fn dnsBindabilityCheckFn) error {
+	if fn == nil {
+		return errors.New("DNS bindability check is required")
+	}
+	a.dnsBindabilityCheck = fn
+	return nil
+}
+
+// dnsSyntaxCheckFn validates the rendered dnsmasq candidate against
+// the daemon's own parser before any live swap (F5).
+type dnsSyntaxCheckFn func(ctx context.Context, candidate Config) error
+
+// SetDNSSyntaxCheck wires the preflight seam; production uses
+// CheckDNSMasq (the real `dnsmasq --test`), tests may inject faults.
+func (a *ManagedRoutingAdapter) SetDNSSyntaxCheck(fn dnsSyntaxCheckFn) error {
+	if fn == nil {
+		return errors.New("DNS syntax check is required")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.dnsSyntaxCheck = fn
+	return nil
+}
+
 func (a *ManagedRoutingAdapter) AttachDNSArtifacts(d *ArtifactDirectory) error {
 	if d == nil {
 		return errors.New("DNS artifacts directory is required")
@@ -151,6 +260,17 @@ func (a *ManagedRoutingAdapter) AttachDNSArtifacts(d *ArtifactDirectory) error {
 	return nil
 }
 
+// dnsArtifactFiles maps a rendered dnsmasq configuration to the fixed
+// DNS artifact role. An empty configuration maps to no files, which
+// removes the artifact on Replace and keeps Restore a no-op.
+func dnsArtifactFiles(conf string) map[string]string {
+	files := map[string]string{}
+	if conf != "" {
+		files["dnsmasq.conf"] = conf
+	}
+	return files
+}
+
 // replaceDNS is a no-op when the adapter has no DNS artifacts wired in.
 // When it does, the dnsmasq configuration is swapped exactly like a
 // networkd unit: the file is removed if empty, otherwise the new contents
@@ -159,30 +279,14 @@ func (a *ManagedRoutingAdapter) replaceDNS(before, next string) error {
 	if a.dns == nil {
 		return nil
 	}
-	files := map[string]string{}
-	if next != "" {
-		files["dnsmasq.conf"] = next
-	}
-	beforeFiles := map[string]string{}
-	if before != "" {
-		beforeFiles["dnsmasq.conf"] = before
-	}
-	return a.dns.Replace(beforeFiles, files)
+	return a.dns.Replace(dnsArtifactFiles(before), dnsArtifactFiles(next))
 }
 
 func (a *ManagedRoutingAdapter) restoreDNS(before, next string) error {
 	if a.dns == nil {
 		return nil
 	}
-	files := map[string]string{}
-	if next != "" {
-		files["dnsmasq.conf"] = next
-	}
-	beforeFiles := map[string]string{}
-	if before != "" {
-		beforeFiles["dnsmasq.conf"] = before
-	}
-	return a.dns.Restore(beforeFiles, files)
+	return a.dns.Restore(dnsArtifactFiles(before), dnsArtifactFiles(next))
 }
 
 type managedRoutingRecovery struct {
@@ -246,11 +350,15 @@ func managedRoutingPair(before, next json.RawMessage) (Config, Config, error) {
 	// only constraint is that the link set itself (ID/name/kind) is the
 	// same, the link's role and management flag do not change, and the
 	// main-table routes that this adapter never owns are not mutated.
+	//
+	// DNS records and upstreams are IN SCOPE since the DNS editor landed
+	// its commit path (option б of dns-records-finding): the managed
+	// dnsmasq render owns them end-to-end — syntax preflight before any
+	// swap, the bindability gate, converge and the readiness marker.
+	// The strip comparison therefore drops the whole DNS domain: a
+	// delta there reaches the guarded render instead of a refusal.
 	strip := func(cfg Config) Config {
-		stripped := Config{Version: cfg.Version, DNS: DNS{}, Management: cfg.Management, Routes: main(cfg.Routes)}
-		stripped.DNS.Upstreams = append([]string(nil), cfg.DNS.Upstreams...)
-		stripped.DNS.Records = append([]Record(nil), cfg.DNS.Records...)
-		return stripped
+		return Config{Version: cfg.Version, DNS: DNS{}, Management: cfg.Management, Routes: main(cfg.Routes)}
 	}
 	if err := enforceLinkShapeEquality(b, n); err != nil {
 		return b, n, err
@@ -259,7 +367,7 @@ func managedRoutingPair(before, next json.RawMessage) (Config, Config, error) {
 	x, _ := json.Marshal(left2)
 	y, _ := json.Marshal(right2)
 	if !bytes.Equal(x, y) {
-		return b, n, errors.New("static routing adapter cannot change main routes, DNS or management intent")
+		return b, n, errors.New("static routing adapter cannot change main routes or management intent")
 	}
 	return b, n, nil
 }
@@ -329,6 +437,68 @@ func (a *ManagedRoutingAdapter) preflight(ctx context.Context, before, next json
 	pn, err := Render(n)
 	if err != nil {
 		return err
+	}
+	if b.XrayRouting != nil || n.XrayRouting != nil {
+		if a.routerService == nil {
+			return errors.New("candidate configures Xray routing but the guarded runtime is not wired")
+		}
+		if err := a.routerService.Preflight(ctx, b.XrayRouting, n.XrayRouting); err != nil {
+			return err
+		}
+	}
+	// Fail-closed general-UDP gate: a candidate that enables the
+	// TPROXY data plane needs the scoped launcher and a kernel that
+	// granted this process IP_TRANSPARENT (the xray child inherits
+	// the effective capability set). Anything less stays refused
+	// instead of silently dropping UDP.
+	if routerCandidateEnablesUDPProxy(b, n) {
+		if a.routeLauncher == nil {
+			return errors.New("candidate enables general UDP proxy but the scoped route launcher is not wired")
+		}
+		if !a.routeLauncherReachable(ctx) {
+			return errors.New("candidate enables general UDP proxy but the scoped route launcher is unreachable")
+		}
+		if !udpTPROXYCapable(ctx) {
+			return errors.New("general UDP TPROXY requires the privileged runtime holding CAP_NET_ADMIN; refused on this host")
+		}
+	}
+	// Fail-closed dialer gate: a candidate that dials PPP without a
+	// fully wired runtime is refused before any disk write.
+	if (len(pb.PPP) > 0 || len(pn.PPP) > 0) && (a.pppFiles == nil || a.pppControl == nil || a.pppSecrets == nil) {
+		return errors.New("candidate dials PPP but the PPP runtime is not wired")
+	}
+	if !pppPlanEqual(pb.PPP, pn.PPP) {
+		if err := a.pppFiles.Check(pb.PPP, pn.PPP); err != nil {
+			return err
+		}
+	}
+	// Fail-closed DNS gate: a candidate that moves the dnsmasq
+	// configuration without a fully wired DNS artifact channel and
+	// service convergence would otherwise report success while the
+	// rendered configuration never reached the service.
+	if pb.DNSMasq != pn.DNSMasq && (a.dns == nil || a.dnsService == nil) {
+		return errors.New("candidate changes the DNS service but the DNS runtime is not wired")
+	}
+	if pb.DNSMasq != pn.DNSMasq {
+		if err := a.dns.Check(dnsArtifactFiles(pb.DNSMasq), dnsArtifactFiles(pn.DNSMasq)); err != nil {
+			return err
+		}
+		// F5: the rendered dnsmasq candidate must also pass the
+		// daemon's own syntax validation BEFORE any live swap. A
+		// missing dnsmasq binary is an honest refusal (fail-closed),
+		// never a silent pass — a host that cannot validate the
+		// candidate must not move the serving DNS configuration.
+		if a.dnsSyntaxCheck == nil {
+			return errors.New("candidate changes the DNS service but the dnsmasq syntax preflight is not wired")
+		}
+		if err := a.dnsSyntaxCheck(ctx, n); err != nil {
+			return fmt.Errorf("candidate dnsmasq configuration rejected before the swap: %w", err)
+		}
+		if a.dnsBindabilityCheck != nil {
+			if err := a.dnsBindabilityCheck(ctx, n); err != nil {
+				return fmt.Errorf("candidate DNS/DHCP service cannot start: %w", err)
+			}
+		}
 	}
 	if err := a.files.Check(pb.Networkd, pn.Networkd); err != nil {
 		return err
@@ -505,6 +675,56 @@ func (a *ManagedRoutingAdapter) Apply(ctx context.Context, before, next json.Raw
 			fmt.Fprintf(os.Stderr, "managed-routing: replaceDNS err=%q\n", err.Error())
 			return err
 		}
+		// The readiness marker rides the swapped plan: the unit's
+		// ConditionPathExists skips a start without it (live witness:
+		// the enable converged, the start skipped, the apply rolled
+		// back with "DNS service did not reach requested lifecycle
+		// state").
+		if err := SyncDNSReadyMarker(pn.DNSMasq != "", "candidate"); err != nil {
+			fmt.Fprintf(os.Stderr, "managed-routing: DNS ready marker err=%q\n", err.Error())
+			return err
+		}
+		if a.dns != nil && a.dnsService != nil {
+			// The activation half of the confirmed apply: a candidate
+			// that introduces listeners enables+starts the unit; one
+			// that removes them stops+disables it.
+			if err := a.dnsService.RestartAfterConfigSwap(ctx, pn.DNSMasq != ""); err != nil {
+				fmt.Fprintf(os.Stderr, "managed-routing: DNS converge err=%q\n", err.Error())
+				return err
+			}
+		}
+	}
+	// Dialer channel: publish vault-backed secrets first, then swap
+	// artifacts and converge services. Secrets precede restarts so a
+	// freshly dialled pppd never authenticates against a stale secret
+	// file; artifacts precede restarts so services read final bytes.
+	pppChanged := !pppPlanEqual(pb.PPP, pn.PPP)
+	if pppChanged {
+		if err := a.pppSecrets.WriteSecrets(ctx, PPPSecretRequests(n)); err != nil {
+			fmt.Fprintf(os.Stderr, "managed-routing: ppp secrets err=%q\n", err.Error())
+			return err
+		}
+		if err := a.pppFiles.Replace(pb.PPP, pn.PPP); err != nil {
+			fmt.Fprintf(os.Stderr, "managed-routing: ppp files err=%q\n", err.Error())
+			return err
+		}
+		if err := a.pppControl.Reconcile(ctx, pb.PPP, pn.PPP); err != nil {
+			fmt.Fprintf(os.Stderr, "managed-routing: ppp reconcile err=%q\n", err.Error())
+			return err
+		}
+	}
+	if a.routerService != nil && (b.XrayRouting != nil || n.XrayRouting != nil) {
+		if err := a.routerService.Apply(ctx, n.XrayRouting); err != nil {
+			return err
+		}
+	}
+	// General-UDP TPROXY state follows the candidate: installed when
+	// the candidate proxies UDP, removed when the before-state had it
+	// and the candidate does not.
+	if routerCandidateEnablesUDPProxy(b, n) {
+		if err := a.syncTProxyState(ctx, configEnablesUDPProxy(n)); err != nil {
+			return fmt.Errorf("managed routing: tproxy state sync failed: %w", err)
+		}
 	}
 	// The networkd reload host validates its candidate via Render +
 	// Config.Validate before issuing the actual reload. Render rejects
@@ -549,6 +769,13 @@ func (a *ManagedRoutingAdapter) Apply(ctx context.Context, before, next json.Raw
 	if err := a.kernel.firewall.ReleaseForwardGuard(ctx); err != nil {
 		fmt.Fprintf(os.Stderr, "managed-routing: ReleaseForwardGuard err=%q\n", err.Error())
 		return err
+	}
+	if a.postFirewallApply != nil {
+		// Two-VM witness: after a config Safe Apply the re-rendered
+		// input chain no longer holds the VXLAN underlay accepts, so
+		// overlay traffic died until the next vxlan apply. The hook
+		// re-installs agent-owned rules right here, on every apply.
+		a.postFirewallApply()
 	}
 	a.remember(n, final, routes, rules)
 	return nil
@@ -595,6 +822,25 @@ func interfaceStateEqual(a, b Interface) bool {
 		a.AcceptRA != b.AcceptRA || a.VLAN != b.VLAN || a.Parent != b.Parent ||
 		addrEqual(a.Addresses, b.Addresses) == false {
 		return false
+	}
+	return pppSettingsEqual(a.PPP, b.PPP)
+}
+
+func pppSettingsEqual(a, b *PPPSettings) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func pppPlanEqual(before, next map[string]string) bool {
+	if len(before) != len(next) {
+		return false
+	}
+	for name, body := range before {
+		if next[name] != body {
+			return false
+		}
 	}
 	return true
 }
@@ -763,6 +1009,31 @@ func (a *ManagedRoutingAdapter) verifyStage(ctx context.Context, c Config, nft N
 	if err := a.files.Check(scoped, scoped); err != nil {
 		return err
 	}
+	if len(full.PPP) > 0 && a.pppControl != nil {
+		if err := a.pppControl.Verify(ctx, full.PPP); err != nil {
+			return err
+		}
+	}
+	if c.XrayRouting != nil && a.routerService == nil {
+		return errors.New("router runtime is not wired")
+	}
+	if a.routerService != nil {
+		if err := a.routerService.Verify(ctx, c.XrayRouting); err != nil {
+			return err
+		}
+	}
+	if configEnablesUDPProxy(c) {
+		if a.routeLauncher == nil {
+			return errors.New("verify: general UDP proxy candidate requires the scoped route launcher")
+		}
+		out, err := a.routeLauncher.RouteShow(ctx, 10900)
+		if err != nil {
+			return fmt.Errorf("verify: tproxy local-route readback failed: %w", err)
+		}
+		if !strings.Contains(out, "local") {
+			return errors.New("verify: tproxy local route is absent after apply")
+		}
+	}
 	if err := a.checkOwnership(ctx, c, c); err != nil {
 		return err
 	}
@@ -772,7 +1043,12 @@ func (a *ManagedRoutingAdapter) verifyStage(ctx context.Context, c Config, nft N
 	if err := a.kernel.rules.Verify(ctx, rules); err != nil {
 		return err
 	}
-	if err := a.kernel.firewall.Verify(ctx, nft); err != nil {
+	// The verify is SCOPED to the engine-owned ruleset: the agent's
+	// post-apply hook re-installs its own rules (the VXLAN underlay
+	// accepts) inside the rendered chain between the apply's readback
+	// and this verify — an exact fingerprint rolled every such apply
+	// back (live witness). Both sides drop the agent-marked rules.
+	if err := a.kernel.firewall.VerifyScope(ctx, nft, AgentOwnedUnderlayComment); err != nil {
 		return err
 	}
 	return a.checkManagement(ctx, c)
@@ -846,6 +1122,40 @@ func (a *ManagedRoutingAdapter) RestoreCaptured(ctx context.Context, before, nex
 		if err := a.restoreDNS(pb.DNSMasq, pn.DNSMasq); err != nil {
 			return err
 		}
+		if err := SyncDNSReadyMarker(pb.DNSMasq != "", "before"); err != nil {
+			return err
+		}
+		if a.dns != nil && a.dnsService != nil {
+			// The restore converged to the BEFORE state: the service
+			// serves exactly what the before-plan carried.
+			if err := a.dnsService.RestartAfterConfigSwap(ctx, pb.DNSMasq != ""); err != nil {
+				fmt.Fprintf(os.Stderr, "managed-routing: DNS converge restore err=%q\n", err.Error())
+				return err
+			}
+		}
+	}
+	// Dialer channel rollback: converge services back onto the
+	// baseline artifact set, then restore artifacts and re-publish
+	// the baseline secrets. Converge precedes restore so a stopped
+	// service never points at half-restored files.
+	if !pppPlanEqual(pb.PPP, pn.PPP) {
+		if err := a.pppControl.Reconcile(ctx, pn.PPP, pb.PPP); err != nil {
+			return err
+		}
+		if err := a.pppFiles.Restore(pb.PPP, pn.PPP); err != nil {
+			return err
+		}
+		if err := a.pppSecrets.WriteSecrets(ctx, PPPSecretRequests(b)); err != nil {
+			return err
+		}
+	}
+	if b.XrayRouting != nil || n.XrayRouting != nil {
+		if a.routerService == nil {
+			return errors.New("router recovery runtime is not wired")
+		}
+		if err := a.routerService.Restore(ctx, b.XrayRouting); err != nil {
+			return err
+		}
 	}
 	// Always re-verify the daemon on Restore so failure-injection paths
 	// can exercise the recovery stage. The networkd reload host must
@@ -885,4 +1195,61 @@ func (a *ManagedRoutingAdapter) RestoreCaptured(ctx context.Context, before, nex
 	}
 	a.remember(b, *evidence.Firewall, *evidence.Routes, *evidence.Rules)
 	return nil
+}
+
+// routerCandidateEnablesUDPProxy reports whether the before or next
+// candidate declares a general-UDP proxy client, so the tproxy state
+// machine (install, verify, restore) engages.
+func routerCandidateEnablesUDPProxy(before, next Config) bool {
+	return configEnablesUDPProxy(before) || configEnablesUDPProxy(next)
+}
+
+func configEnablesUDPProxy(c Config) bool {
+	if c.XrayRouting == nil {
+		return false
+	}
+	for _, client := range c.XrayRouting.Clients {
+		if client.UDP == "proxy" {
+			return true
+		}
+	}
+	return false
+}
+
+// AttachRouteLauncher wires the scoped privileged route transport
+// that owns the general-UDP TPROXY local-route pair.
+func (a *ManagedRoutingAdapter) AttachRouteLauncher(t tproxyRouteTransport) error {
+	if t == nil {
+		return errors.New("route launcher transport is required")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.routeLauncher = t
+	return nil
+}
+
+// launcherReachable probes the scoped route launcher without
+// mutating state.
+func (a *ManagedRoutingAdapter) routeLauncherReachable(ctx context.Context) bool {
+	if a.routeLauncher == nil {
+		return false
+	}
+	if pinger, ok := a.routeLauncher.(interface {
+		Available() bool
+	}); ok {
+		return pinger.Available()
+	}
+	return true
+}
+
+// syncTProxyState converges the fixed launcher-owned local-route pair
+// to the candidate's UDP decision.
+func (a *ManagedRoutingAdapter) syncTProxyState(ctx context.Context, want bool) error {
+	if a.routeLauncher == nil {
+		return nil
+	}
+	if want {
+		return a.routeLauncher.TProxyUp(ctx)
+	}
+	return a.routeLauncher.TProxyDown(ctx)
 }

@@ -103,6 +103,8 @@ func readCalls(t *testing.T, path string) []string {
 // the test, then restores them on cleanup.
 func withStubRuntime(t *testing.T, bin, stage string) {
 	t.Helper()
+	// A caller-supplied staging override must not merge independent fixtures.
+	t.Setenv("DUCKOS_XRAY_STAGE", stage)
 	oldBin := XrayPath
 	oldStage := StageDir
 	XrayPath = bin

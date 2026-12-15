@@ -3,9 +3,13 @@ package safeapply
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/CrazyDuckLab/DuckOS/internal/state"
 )
 
 type blockedAdapter struct {
@@ -145,4 +149,119 @@ func TestWorkerAdmissionAndStatusWhileApplying(t *testing.T) {
 	if err != nil || job.Phase != "committed" {
 		t.Fatal("confirmed transaction still pending")
 	}
+}
+
+// refusingAdapter refuses preflight until its gate closes — the
+// pre-effects refusal the tombstone machinery records.
+type refusingAdapter struct {
+	testAdapter
+	refuse chan struct{}
+}
+
+func (a *refusingAdapter) Preflight(context.Context, json.RawMessage, json.RawMessage) error {
+	select {
+	case <-a.refuse:
+		return errors.Join(ErrBeforeEffects, errors.New("synthetic preflight refusal"))
+	default:
+		return nil
+	}
+}
+
+// waitForWorkerIdle waits until the worker's active job finishes.
+func waitForWorkerIdle(t *testing.T, w *Worker) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		w.mu.Lock()
+		active := w.active
+		w.mu.Unlock()
+		if !active {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("worker never went idle")
+}
+
+// TestWorkerUnwrittenTombstoneBlocksAdmission pins the §2 edge
+// (reaccept-095d156): a pre-effects refusal whose durable tombstone
+// could not be written must block the admission of any new request
+// until the record lands or the process restarts. Otherwise a later
+// admission could supersede the deferred refusal (base moves past its
+// expected revision) and the earlier outcome would never reach the
+// journal. With the journal dark the store poisons itself (the durable
+// latch), so the honest recovery is: admission stays closed, restart
+// on the healed journal reopens admission, and the engine resolves the
+// recordless pending through the operator cancel-admission path.
+func TestWorkerUnwrittenTombstoneBlocksAdmission(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	validator := func(b json.RawMessage) error {
+		if !json.Valid(b) {
+			return errors.New("invalid JSON")
+		}
+		return nil
+	}
+	s, err := state.Open(dir, json.RawMessage(`{"value":0}`), validator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &refusingAdapter{testAdapter: testAdapter{live: `{"value":0}`}, refuse: make(chan struct{})}
+	close(a.refuse)
+	c, err := Open(s, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	w := NewWorker(c)
+	snap, _ := s.Snapshot()
+	base := snap.Current.ID
+	// Break the journal before the tombstone is written.
+	if err := os.Chmod(dir, 0500); err != nil {
+		t.Fatal(err)
+	}
+	rid := "11111111111111111111111111111111"
+	if _, err := w.SubmitRequest(base, rid, json.RawMessage(`{"value":1}`), "owner", "deferred refusal", 2*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	waitForWorkerIdle(t, w)
+	// The refusal completed but its tombstone could not land; the
+	// worker holds it deferred and REFUSES admission.
+	if _, err := w.SubmitRequest(base, "22222222222222222222222222222222", json.RawMessage(`{"value":2}`), "owner", "competing while deferred", 2*time.Minute); !errors.Is(err, state.ErrPending) {
+		t.Fatalf("admission must be refused with the pending condition while a tombstone is unwritten, got %v", err)
+	}
+	// The gate persists across a status poll while the journal is dark.
+	_, _, _ = w.Status()
+	if _, err := w.SubmitRequest(base, "33333333333333333333333333333333", json.RawMessage(`{"value":3}`), "owner", "still deferred", 2*time.Minute); !errors.Is(err, state.ErrPending) {
+		t.Fatalf("the admission gate must persist across polls, got %v", err)
+	}
+	// Restart on the healed journal: the in-memory refusal was lost
+	// with the process; admission reopens. The engine side resolves
+	// the recordless pending through the operator path.
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	_ = s.Close()
+	s2, err := state.Open(dir, json.RawMessage(`{"value":0}`), validator)
+	if err != nil {
+		t.Fatalf("reopen on healed journal: %v", err)
+	}
+	defer s2.Close()
+	c2, err := Open(s2, &refusingAdapter{testAdapter: testAdapter{live: `{"value":0}`}, refuse: make(chan struct{})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c2.Close()
+	w2 := NewWorker(c2)
+	snap2, err := s2.Snapshot()
+	if err != nil {
+		t.Fatalf("healed snapshot: %v", err)
+	}
+	if _, err := w2.SubmitRequest(snap2.Current.ID, "44444444444444444444444444444444", json.RawMessage(`{"value":4}`), "owner", "after restart", 2*time.Minute); err != nil {
+		t.Fatalf("admission after restart on the healed journal: %v", err)
+	}
+	waitForWorkerIdle(t, w2)
 }

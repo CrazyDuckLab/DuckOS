@@ -1,7 +1,7 @@
 //go:build !linux
 
 // chaos/readiness_registry_other.go: stub for non-Linux
-// hosts. The duck-dev-01 / duckos-installer flow always
+// hosts. The duck-lab-a / duckos-installer flow always
 // runs on Linux, but go test ./... on a darwin host needs
 // this stub so the chaos package builds. The stub wires
 // only a "platform" probe so the API still has a row to

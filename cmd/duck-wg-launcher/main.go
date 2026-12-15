@@ -117,6 +117,7 @@ func main() {
 	}
 	defer ln.Close()
 	ownedMu, owned := loadOwned(*stateDir)
+	ownedRoutesMu, ownedRoutes := loadOwnedRoutes(*stateDir)
 	sigCh := make(chan os.Signal, 4)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
@@ -131,9 +132,27 @@ func main() {
 			}
 			continue
 		}
-		go handleConn(conn, ownedMu, owned, *stateDir, *secretDir, *ipPathFlag, *wgPathFlag, uint32(*uidFlag))
+		// Bounded admission: one connection per tracked op, at most
+		// maxConcurrentConns concurrently. The peer is the agent and
+		// the socket is 0660, but a runaway peer must not pin
+		// unbounded goroutines or fds in the launcher.
+		select {
+		case connSlots <- struct{}{}:
+		default:
+			conn.Close()
+			continue
+		}
+		go func() {
+			<-connSlots
+			handleConn(conn, ownedMu, owned, ownedRoutesMu, &ownedRoutes, *stateDir, *secretDir, *ipPathFlag, *wgPathFlag, uint32(*uidFlag))
+		}()
 	}
 }
+
+// connSlots is the launcher's bounded connection semaphore.
+const maxConcurrentConns = 16
+
+var connSlots = make(chan struct{}, maxConcurrentConns)
 
 // listenUnix creates a Unix socket with 0660 mode and
 // the duckos group ownership so the agent (running as
@@ -159,6 +178,7 @@ func listenUnix(addr string) (net.Listener, error) {
 // line; every line is an OP. Errors are replied inline and
 // the connection is dropped.
 func handleConn(conn net.Conn, ownedMu *sync.RWMutex, owned map[string]struct{},
+	ownedRoutesMu *sync.RWMutex, ownedRoutes *[]ownedRouteEntry,
 	stateDir, secretDir, ipPath, wgPath string, wantUID uint32) {
 	defer conn.Close()
 	if err := assertPeerCred(conn, wantUID); err != nil {
@@ -189,7 +209,65 @@ func handleConn(conn net.Conn, ownedMu *sync.RWMutex, owned map[string]struct{},
 			writeProblem(conn, 400, "invalid_request", err.Error())
 			return
 		}
-		if err := executeOp(op, ownedMu, owned, stateDir, secretDir, ipPath, wgPath); err != nil {
+		if op.Verb == VerbRouteDev {
+			// Kernel truth: every route riding this owned device. The
+			// adapter removes stale prefixes from this set — an owned
+			// device's routes are the product's, so the removal can
+			// never touch a foreign route.
+			if _, ok := owned[op.Ifname]; !ok {
+				writeProblem(conn, 403, "forbidden", "interface "+op.Ifname+" is not DuckOS-owned")
+				return
+			}
+			out, err := runExecCapture(ipPath, "route", "show", "dev", op.Ifname)
+			if err != nil {
+				writeProblem(conn, classifyExecError(err), "exec_failed", err.Error())
+				return
+			}
+			for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+				if l != "" {
+					io.WriteString(conn, "DATA "+l+"\n")
+				}
+			}
+			io.WriteString(conn, "OK\n")
+			continue
+		}
+		if op.Verb == VerbRouteShow {
+			// The only verb whose kernel output crosses the protocol:
+			// `ip route show <prefix>` lines tell the adapter whether
+			// the installed route rides this device (idempotent
+			// re-apply) or a foreign one (conflict to refuse).
+			if _, ok := owned[op.Ifname]; !ok {
+				writeProblem(conn, 403, "forbidden", "interface "+op.Ifname+" is not DuckOS-owned")
+				return
+			}
+			out, err := runExecCapture(ipPath, "route", "show", op.Prefix)
+			if err != nil {
+				writeProblem(conn, classifyExecError(err), "exec_failed", err.Error())
+				return
+			}
+			for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+				if l != "" {
+					io.WriteString(conn, "DATA "+l+"\n")
+				}
+			}
+			io.WriteString(conn, "OK\n")
+			continue
+		}
+		if op.Verb == VerbRouteList {
+			// Journal readback: the owned (prefix, dev) entries. The
+			// adapter reconciles against these, so a stale owned route
+			// can be removed without ever touching a foreign one.
+			ownedRoutesMu.RLock()
+			for _, r := range *ownedRoutes {
+				if r.Ifname == op.Ifname {
+					io.WriteString(conn, "DATA "+r.Prefix+"\n")
+				}
+			}
+			ownedRoutesMu.RUnlock()
+			io.WriteString(conn, "OK\n")
+			continue
+		}
+		if err := executeOp(op, ownedMu, owned, ownedRoutesMu, ownedRoutes, stateDir, secretDir, ipPath, wgPath); err != nil {
 			writeProblem(conn, classifyExecError(err), "exec_failed", err.Error())
 			return
 		}
@@ -234,6 +312,7 @@ func assertPeerCred(conn net.Conn, wantUID uint32) error {
 // typed error so the calling connection can render a
 // useful problem envelope.
 func executeOp(op Op, ownedMu *sync.RWMutex, owned map[string]struct{},
+	ownedRoutesMu *sync.RWMutex, ownedRoutes *[]ownedRouteEntry,
 	stateDir, secretDir, ipPath, wgPath string) error {
 	switch op.Verb {
 	case VerbLinkAdd:
@@ -266,6 +345,16 @@ func executeOp(op Op, ownedMu *sync.RWMutex, owned map[string]struct{},
 		return nil
 	case VerbLinkDel:
 		if _, ok := owned[op.Ifname]; !ok {
+			// An absent interface needs no ownership check: deleting a
+			// missing link is a no-op, and staged-intent recovery must
+			// converge even when the owned-state file was lost with the
+			// state directory while the kernel link survived (two-VM
+			// witness: a reset wiped /var/lib/duckos/wireguard/owned.json
+			// but not the kernel link; every undo refused forever and
+			// the whole WireGuard surface stayed disabled).
+			if !linkExists(op.Ifname) {
+				return nil
+			}
 			return fmt.Errorf("interface %q is not DuckOS-owned; refusing delete", op.Ifname)
 		}
 		if err := runExec(ipPath, "link", "del", "dev", op.Ifname); err != nil {
@@ -274,6 +363,10 @@ func executeOp(op Op, ownedMu *sync.RWMutex, owned map[string]struct{},
 		if err := dropOwned(ownedMu, owned, stateDir, op.Ifname); err != nil {
 			return err
 		}
+		// The kernel routes die with the link; the journal follows.
+		ownedRoutesMu.Lock()
+		_ = dropOwnedRoutesForDevice(ownedRoutesMu, ownedRoutes, op.Ifname, stateDir)
+		ownedRoutesMu.Unlock()
 		return nil
 	case VerbAddrAdd:
 		return runExec(ipPath, "address", "add", op.Address, "dev", op.Ifname)
@@ -283,6 +376,43 @@ func executeOp(op Op, ownedMu *sync.RWMutex, owned map[string]struct{},
 		return runExec(ipPath, "link", "set", "dev", op.Ifname, "up")
 	case VerbLinkDown:
 		return runExec(ipPath, "link", "set", "dev", op.Ifname, "down")
+	case VerbRouteAdd:
+		// Routes ride an owned interface only: the launcher never
+		// mutates routing state outside its ownership journal, so a
+		// foreign route can never be hijacked by a route-add.
+		if _, ok := owned[op.Ifname]; !ok {
+			return fmt.Errorf("interface %q is not DuckOS-owned; refusing route %s", op.Ifname, op.Prefix)
+		}
+		if err := runExec(ipPath, "route", "add", op.Prefix, "dev", op.Ifname); err != nil {
+			if strings.Contains(err.Error(), "File exists") {
+				// Idempotent re-apply: the prefix is already routed.
+				// Whether it rides THIS device is the adapter's readback
+				// decision (ROUTE_SHOW), not the kernel error path.
+				return nil
+			}
+			return err
+		}
+		ownedRoutesMu.Lock()
+		defer ownedRoutesMu.Unlock()
+		return recordOwnedRoute(ownedRoutesMu, ownedRoutes, op.Ifname, op.Prefix, stateDir)
+	case VerbRouteDel:
+		if _, ok := owned[op.Ifname]; !ok {
+			return fmt.Errorf("interface %q is not DuckOS-owned; refusing route %s", op.Ifname, op.Prefix)
+		}
+		if err := runExec(ipPath, "route", "del", op.Prefix, "dev", op.Ifname); err != nil {
+			if strings.Contains(err.Error(), "No such process") {
+				// Absent route: delete satisfied (the same
+				// absent-device contract as LINK_DEL).
+				ownedRoutesMu.Lock()
+				_ = dropOwnedRoute(ownedRoutesMu, ownedRoutes, op.Ifname, op.Prefix, stateDir)
+				ownedRoutesMu.Unlock()
+				return nil
+			}
+			return err
+		}
+		ownedRoutesMu.Lock()
+		defer ownedRoutesMu.Unlock()
+		return dropOwnedRoute(ownedRoutesMu, ownedRoutes, op.Ifname, op.Prefix, stateDir)
 	case VerbWGSet:
 		confPath, cleanup, err := stageSetConf(op, secretDir)
 		if err != nil {
@@ -393,6 +523,11 @@ func stageSetConf(op Op, secretDir string) (path string, cleanup func(), err err
 // (/sbin/ip and /usr/bin/wg respectively); the launcher
 // never accepts a binary path from a caller. argv is
 // built from typed Go values, never from the wire.
+func linkExists(ifname string) bool {
+	_, err := os.Stat(filepath.Join("/sys/class/net", ifname))
+	return err == nil
+}
+
 func runExec(bin string, args ...string) error {
 	cmd := exec.Command(bin, args...)
 	out, err := cmd.CombinedOutput()
@@ -400,6 +535,28 @@ func runExec(bin string, args ...string) error {
 		return fmt.Errorf("%s %v: %w (%s)", filepath.Base(bin), args, err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// secretChannelPrefix is the only directory the launcher reads
+// secret bytes from.
+const secretChannelPrefix = "/run/duckos-agent/secret/"
+
+// inSecretChannel enforces the secret-path contract without the
+// plain prefix trick: the cleaned path must be a direct child of the
+// secret channel with a canonical single-segment name, so
+// /run/duckos-agent/secret/../../etc/passwd (or any traversal) is
+// rejected and the launcher can only ever read the files the agent
+// staged for it.
+func inSecretChannel(path string) bool {
+	clean := filepath.Clean(path)
+	if clean == secretChannelPrefix || !strings.HasPrefix(clean, secretChannelPrefix) {
+		return false
+	}
+	rel, err := filepath.Rel(secretChannelPrefix, clean)
+	if err != nil || rel == "" || rel == "." {
+		return false
+	}
+	return !strings.ContainsAny(rel, "/\\") && rel != ".."
 }
 
 // readSecretFileAsBase64 reads a private / preshared
@@ -412,7 +569,7 @@ func runExec(bin string, args ...string) error {
 // shred -u'd by the caller as soon as wg setconf
 // returns so the bytes do not outlive the call.
 func readSecretFileAsBase64(path string) (string, error) {
-	if !strings.HasPrefix(path, "/run/duckos-agent/secret/") {
+	if !inSecretChannel(path) {
 		return "", fmt.Errorf("secret path %q is not in the launcher secret channel", path)
 	}
 	data, err := os.ReadFile(path)
@@ -496,6 +653,85 @@ func saveOwned(mu *sync.RWMutex, owned map[string]struct{}, stateDir string) err
 		return fmt.Errorf("commit owned set: %w", err)
 	}
 	return nil
+}
+
+// ownedRouteEntry is one route the launcher installed:
+// (device, canonical prefix). The journal makes stale-route
+// reconciliation possible without ever touching a foreign route:
+// only (prefix, dev) pairs the launcher itself recorded can be
+// listed or removed.
+type ownedRouteEntry struct {
+	Ifname string `json:"ifname"`
+	Prefix string `json:"prefix"`
+}
+
+// loadOwnedRoutes reads the owned-routes journal; a missing file is
+// the canonical empty journal.
+func loadOwnedRoutes(stateDir string) (*sync.RWMutex, []ownedRouteEntry) {
+	mu := &sync.RWMutex{}
+	out := []ownedRouteEntry{}
+	path := filepath.Join(stateDir, "owned-routes.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return mu, out
+	}
+	_ = json.Unmarshal(b, &out)
+	return mu, out
+}
+
+// saveOwnedRoutes writes the owned-routes journal atomically. The
+// caller MUST hold the write lock.
+func saveOwnedRoutes(mu *sync.RWMutex, routes []ownedRouteEntry, stateDir string) error {
+	b, err := json.MarshalIndent(routes, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode owned routes: %w", err)
+	}
+	path := filepath.Join(stateDir, "owned-routes.json")
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), ownedFileMode); err != nil {
+		return fmt.Errorf("stage owned routes: %w", err)
+	}
+	return os.Rename(tmp, path)
+}
+
+// recordOwnedRoute adds (ifname, prefix) to the journal. The caller
+// MUST hold the write lock.
+func recordOwnedRoute(mu *sync.RWMutex, routes *[]ownedRouteEntry, ifname, prefix, stateDir string) error {
+	for _, r := range *routes {
+		if r.Ifname == ifname && r.Prefix == prefix {
+			return nil
+		}
+	}
+	*routes = append(*routes, ownedRouteEntry{Ifname: ifname, Prefix: prefix})
+	return saveOwnedRoutes(mu, *routes, stateDir)
+}
+
+// dropOwnedRoute removes (ifname, prefix) from the journal. The caller
+// MUST hold the write lock.
+func dropOwnedRoute(mu *sync.RWMutex, routes *[]ownedRouteEntry, ifname, prefix, stateDir string) error {
+	kept := make([]ownedRouteEntry, 0, len(*routes))
+	for _, r := range *routes {
+		if r.Ifname == ifname && r.Prefix == prefix {
+			continue
+		}
+		kept = append(kept, r)
+	}
+	*routes = kept
+	return saveOwnedRoutes(mu, *routes, stateDir)
+}
+
+// dropOwnedRoutesForDevice clears every route entry of a deleted
+// device (the routes die with the kernel link).
+func dropOwnedRoutesForDevice(mu *sync.RWMutex, routes *[]ownedRouteEntry, ifname, stateDir string) error {
+	kept := make([]ownedRouteEntry, 0, len(*routes))
+	for _, r := range *routes {
+		if r.Ifname == ifname {
+			continue
+		}
+		kept = append(kept, r)
+	}
+	*routes = kept
+	return saveOwnedRoutes(mu, *routes, stateDir)
 }
 
 // classifyExecError maps a returned error to a status

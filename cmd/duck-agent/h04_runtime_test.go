@@ -57,7 +57,7 @@ func remediationPublicAPI(t *testing.T, handler http.Handler, assertion string, 
 	if _, err := ident.Enroll("remediation-owner", "test-password-remediation-123"); err != nil {
 		t.Fatal(err)
 	}
-	token, _, err := ident.Login("remediation-owner", "test-password-remediation-123")
+	token, _, err := ident.Login("remediation-owner", "test-password-remediation-123", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,6 +82,22 @@ func remediationPublicAPI(t *testing.T, handler http.Handler, assertion string, 
 
 func remediationIsolatedNetwork(t *testing.T) bool {
 	t.Helper()
+	// This harness is allowed to allocate namespaces only under an already
+	// disposable outer namespace. PID 1 can be unreadable in a rootless user
+	// namespace; the runner's recorded outer-host namespace is then required.
+	current, readErr := os.Readlink("/proc/self/ns/net")
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	hostWitness := os.Getenv("TASK_HOST_NETNS")
+	initNamespace, initErr := os.Readlink("/proc/1/ns/net")
+	if initErr == nil && current == initNamespace {
+		t.Skip("requires a disposable outer network namespace")
+	}
+	if initErr != nil && (!strings.HasPrefix(hostWitness, "net:[") || !strings.HasSuffix(hostWitness, "]") || hostWitness == current) {
+		t.Skip("cannot prove disposable outer network namespace")
+	}
+
 	if os.Getenv("DUCKOS_REMEDIATION_NETNS") != t.Name() {
 		if os.Geteuid() != 0 {
 			t.Skip("requires root and disposable netns")
@@ -123,8 +139,8 @@ func remediationIsolatedNetwork(t *testing.T) bool {
 		t.Fatal(err)
 	}
 	hostNS, err := os.Readlink("/proc/1/ns/net")
-	if err != nil || currentNS == hostNS {
-		t.Fatal("refusing kernel test in host network namespace")
+	if (err == nil && currentNS == hostNS) || (err != nil && (hostWitness == "" || hostWitness == currentNS)) {
+		t.Fatal("refusing kernel test without non-host namespace evidence")
 	}
 	ifaces, err := net.Interfaces()
 	if err != nil {

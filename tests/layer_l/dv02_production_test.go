@@ -349,7 +349,7 @@ func newDV02Fixture(t *testing.T) *dv02Fixture {
 	if _, err := ident.Enroll("duckdev-dv02", "owner-secret-password-1234"); err != nil {
 		t.Fatalf("identity.Enroll: %v", err)
 	}
-	bearer, _, err := ident.Login("duckdev-dv02", "owner-secret-password-1234")
+	bearer, _, err := ident.Login("duckdev-dv02", "owner-secret-password-1234", "198.51.100.7")
 	if err != nil {
 		t.Fatalf("identity.Login: %v", err)
 	}
@@ -938,7 +938,7 @@ func TestDV02ProductionPathKillRestartRequestIDIdempotent(t *testing.T) {
 	// Re-login after restart — the prior bearer token was
 	// tied to the old identity session table; after restart
 	// the new session table is empty.
-	bearer2, _, err := ident.Login("duckdev-dv02", "owner-secret-password-1234")
+	bearer2, _, err := ident.Login("duckdev-dv02", "owner-secret-password-1234", "198.51.100.7")
 	if err != nil {
 		t.Fatalf("re-login: %v", err)
 	}

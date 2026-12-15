@@ -62,8 +62,7 @@ contract and the `Active + Previous` invariant.
 
 ## Owner reset
 
-The beta.2 archive does not install `duck`. These commands require the
-[source-built CLI](../cli-api.md); stop `duck-api` before offline reset.
+Use the [installed CLI](../cli-api.md) and stop `duck-api` before offline reset.
 Keep console access and review the consequences before proceeding.
 
 

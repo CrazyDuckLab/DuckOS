@@ -464,7 +464,7 @@ func pidfileGlob(root, binary string) ([]string, error) {
 // are tracked; everything else is left as-is (no kill).
 func (t *Tracker) rehydrateFromPidfiles() (rehydrated, rejected int, ferr error) {
 	roots := []string{"/run/frr", "/var/lib/frr"}
-	binaries := []string{"zebra", "bgpd"}
+	binaries := []string{"zebra", "bgpd", "bfdd", "ldpd", "pimd"}
 	for _, root := range roots {
 		for _, binary := range binaries {
 			pidfiles, err := pidfileGlob(root, binary)

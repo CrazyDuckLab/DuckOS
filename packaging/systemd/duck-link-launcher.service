@@ -1,0 +1,46 @@
+[Unit]
+Description=DuckOS scoped bridge-port launcher
+Documentation=file:///usr/share/doc/duckos/README.md
+After=systemd-modules-load.service
+After=duck-agent.service
+PartOf=duck-agent.service
+
+[Service]
+Type=simple
+ExecStart=/opt/duckos/current/bin/duck-link-launcher --listen /run/duckos-agent/brport-launcher.sock --agent-uid=0 --owned-vxlan /var/lib/duckos-agent/owned-vxlan.json
+Restart=on-failure
+RestartSec=2s
+StartLimitBurst=10
+StartLimitIntervalSec=60
+
+# Privilege model: exactly CAP_NET_ADMIN over the bridge-port
+# security surface, nothing else. Every mutation is verified
+# server-side to target a current bridge member
+# (/sys/class/net/<port>/brport) before the flag or FDB change;
+# non-bridge interfaces, addresses and routes are unreachable by
+# construction.
+User=root
+Group=root
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RuntimeDirectory=
+ReadWritePaths=/run/duckos-agent
+ReadWritePaths=-/var/lib/duckos-agent
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

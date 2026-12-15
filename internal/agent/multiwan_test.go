@@ -35,7 +35,7 @@ func sampleMultiWANTopology() multiwan.Topology {
 			{Target: "1.1.1.1", Method: multiwan.HealthMethodICMP, Timeout: 1 * time.Second},
 		},
 		Interval: 10 * time.Second,
-		Table:    200,
+		Table:    10100,
 	}
 	t, _ := multiwan.Build([]multiwan.Group{g}, time.Now())
 	return t

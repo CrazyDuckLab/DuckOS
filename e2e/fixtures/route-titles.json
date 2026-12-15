@@ -1,0 +1,398 @@
+{
+  "/interfaces": {
+    "id": "P007",
+    "title": "Interfaces"
+  },
+  "/interfaces/bridges": {
+    "id": "P008",
+    "title": "Bridges and FDB"
+  },
+  "/interfaces/bonds": {
+    "id": "P009",
+    "title": "Bonding / LACP"
+  },
+  "/interfaces/loop-protection": {
+    "id": "P010",
+    "title": "Loop and Storm Protection"
+  },
+  "/interfaces/discovery": {
+    "id": "P011",
+    "title": "Discovery / LLDP"
+  },
+  "/interfaces/port-security": {
+    "id": "P012",
+    "title": "Port Security and Snooping"
+  },
+  "/interfaces/mirroring": {
+    "id": "P013",
+    "title": "Mirroring / SPAN"
+  },
+  "/interfaces/macsec": {
+    "id": "P014",
+    "title": "MACsec"
+  },
+  "/interfaces/acceleration": {
+    "id": "P015",
+    "title": "Acceleration and SR-IOV"
+  },
+  "/interfaces/resilience": {
+    "id": "P016",
+    "title": "L2 Resilience / OAM"
+  },
+  "/wan/connections": {
+    "id": "P017",
+    "title": "WAN Connections"
+  },
+  "/wan/mobile": {
+    "id": "P018",
+    "title": "Mobile / USB WAN"
+  },
+  "/wan/failover": {
+    "id": "P019",
+    "title": "Multi-WAN / Failover"
+  },
+  "/wan/path-quality": {
+    "id": "P020",
+    "title": "Path Quality / SD-WAN"
+  },
+  "/wan/ddns": {
+    "id": "P021",
+    "title": "DDNS"
+  },
+  "/lan/networks": {
+    "id": "P022",
+    "title": "Networks / LAN / VLAN"
+  },
+  "/lan/address-plan": {
+    "id": "P023",
+    "title": "Address Plan / IPAM"
+  },
+  "/lan/clients": {
+    "id": "P024",
+    "title": "Clients / Devices"
+  },
+  "/lan/wifi": {
+    "id": "P025",
+    "title": "Wi-Fi"
+  },
+  "/lan/ipv6": {
+    "id": "P026",
+    "title": "IPv6 Addressing / PD"
+  },
+  "/routing/routes": {
+    "id": "P027",
+    "title": "Routes / RIB / FIB"
+  },
+  "/routing/policies": {
+    "id": "P028",
+    "title": "Policy Routing"
+  },
+  "/routing/vrfs": {
+    "id": "P029",
+    "title": "VRF / Route Leaking"
+  },
+  "/routing/bgp": {
+    "id": "P030",
+    "title": "BGP"
+  },
+  "/routing/ospf": {
+    "id": "P031",
+    "title": "OSPF"
+  },
+  "/routing/other-protocols": {
+    "id": "P032",
+    "title": "IS-IS / RIP"
+  },
+  "/routing/bfd": {
+    "id": "P033",
+    "title": "BFD"
+  },
+  "/routing/filters": {
+    "id": "P034",
+    "title": "Route Filters / Redistribution"
+  },
+  "/routing/bgp-security": {
+    "id": "P035",
+    "title": "RPKI / BMP / FlowSpec"
+  },
+  "/routing/mpls": {
+    "id": "P036",
+    "title": "MPLS / Segment Routing"
+  },
+  "/routing/evpn": {
+    "id": "P037",
+    "title": "VXLAN / EVPN"
+  },
+  "/routing/multicast": {
+    "id": "P038",
+    "title": "Multicast / Discovery Forwarding"
+  },
+  "/routing/transition": {
+    "id": "P039",
+    "title": "IPv6 Transition / CGNAT"
+  },
+  "/routing/redundancy": {
+    "id": "P040",
+    "title": "Gateway Redundancy / VRRP"
+  },
+  "/routing/qos": {
+    "id": "P067",
+    "title": "QoS / Traffic Scheduling"
+  },
+  "/firewall/access": {
+    "id": "P041",
+    "title": "Access Policies"
+  },
+  "/firewall/rules": {
+    "id": "P042",
+    "title": "Firewall Rules"
+  },
+  "/firewall/nat": {
+    "id": "P043",
+    "title": "NAT / Published Services"
+  },
+  "/firewall/objects": {
+    "id": "P044",
+    "title": "Firewall Objects / Feeds"
+  },
+  "/firewall/connections": {
+    "id": "P045",
+    "title": "Connections / Conntrack"
+  },
+  "/firewall/protection": {
+    "id": "P046",
+    "title": "Firewall Analysis / Protection"
+  },
+  "/tunnels/wireguard": {
+    "id": "P047",
+    "title": "WireGuard Servers"
+  },
+  "/tunnels/wireguard/peers": {
+    "id": "P048",
+    "title": "WireGuard Peers / Exports"
+  },
+  "/tunnels/xray": {
+    "id": "P049",
+    "title": "Xray Servers"
+  },
+  "/tunnels/xray/profiles": {
+    "id": "P050",
+    "title": "Xray Center"
+  },
+  "/tunnels/other": {
+    "id": "P052",
+    "title": "Other Tunnels / NetBird"
+  },
+  "/dns/resolver": {
+    "id": "P053",
+    "title": "DNS Resolver / Forwarding"
+  },
+  "/dns/zones": {
+    "id": "P054",
+    "title": "DNS Zones / Records"
+  },
+  "/dns/policies": {
+    "id": "P055",
+    "title": "Policy DNS / RPZ"
+  },
+  "/dhcp/scopes": {
+    "id": "P056",
+    "title": "DHCP Scopes / Relay"
+  },
+  "/dhcp/leases": {
+    "id": "P057",
+    "title": "Leases / Reservations"
+  },
+  "/services/subscriptions": {
+    "id": "P051",
+    "title": "Subscriptions"
+  },
+  "/services": {
+    "id": "P058",
+    "title": "Services / Listeners"
+  },
+  "/services/sites": {
+    "id": "P059",
+    "title": "Sites / Reverse Proxy"
+  },
+  "/services/certificates": {
+    "id": "P060",
+    "title": "Certificates / ACME"
+  },
+  "/services/pki": {
+    "id": "P061",
+    "title": "Internal PKI / SSH CA"
+  },
+  "/services/aaa": {
+    "id": "P062",
+    "title": "AAA / RADIUS / 802.1X"
+  },
+  "/services/time": {
+    "id": "P063",
+    "title": "Time / NTP / NTS / PTP"
+  },
+  "/services/integrations": {
+    "id": "P064",
+    "title": "Telemetry / Integrations"
+  },
+  "/services/discovery": {
+    "id": "P065",
+    "title": "UPnP / NAT-PMP / PCP / Wake"
+  },
+  "/services/portal": {
+    "id": "P066",
+    "title": "Portal"
+  },
+  "/system/overview": {
+    "id": "P001",
+    "title": "System Overview"
+  },
+  "/system/changes": {
+    "id": "P002",
+    "title": "Candidate and Safe Apply"
+  },
+  "/system/history": {
+    "id": "P003",
+    "title": "Configuration History"
+  },
+  "/system/objects": {
+    "id": "P004",
+    "title": "Dependencies and Ownership"
+  },
+  "/system/templates": {
+    "id": "P005",
+    "title": "Templates"
+  },
+  "/system/users": {
+    "id": "P006",
+    "title": "Users and Roles"
+  },
+  "/system/backup": {
+    "id": "P068",
+    "title": "Backup and Restore"
+  },
+  "/system/updates": {
+    "id": "P069",
+    "title": "Updates and Upgrades"
+  },
+  "/system/license": {
+    "id": "P070",
+    "title": "License and Telemetry"
+  },
+  "/system/hardware": {
+    "id": "P071",
+    "title": "Hardware and Capabilities"
+  },
+  "/system/power": {
+    "id": "P072",
+    "title": "Power and UPS"
+  },
+  "/system/sites": {
+    "id": "P073",
+    "title": "Sites, Replication, and HA"
+  },
+  "/system/provisioning": {
+    "id": "P074",
+    "title": "Provisioning and ZTP"
+  },
+  "/system/migrations": {
+    "id": "P075",
+    "title": "Migrations"
+  },
+  "/system/time": {
+    "id": "P076",
+    "title": "Time and Clock"
+  },
+  "/system/api": {
+    "id": "P077",
+    "title": "API Surface"
+  },
+  "/system/migration-help": {
+    "id": "P078",
+    "title": "Migration Help"
+  },
+  "/system/privacy": {
+    "id": "P079",
+    "title": "Privacy"
+  },
+  "/system/webhooks": {
+    "id": "P080",
+    "title": "Webhooks"
+  },
+  "/system/about": {
+    "id": "P081",
+    "title": "About / Build"
+  },
+  "/diagnostics/incidents": {
+    "id": "P082",
+    "title": "Incidents"
+  },
+  "/diagnostics/logs": {
+    "id": "P083",
+    "title": "Logs / Live Tail"
+  },
+  "/diagnostics/events": {
+    "id": "P084",
+    "title": "Events / Network Timeline"
+  },
+  "/diagnostics/audit": {
+    "id": "P085",
+    "title": "Audit"
+  },
+  "/diagnostics/explain": {
+    "id": "P086",
+    "title": "Explain Why / What-if"
+  },
+  "/diagnostics/topology": {
+    "id": "P087",
+    "title": "Topology"
+  },
+  "/diagnostics/tools": {
+    "id": "P088",
+    "title": "Network Tools / Capture"
+  },
+  "/diagnostics/monitoring": {
+    "id": "P089",
+    "title": "Monitoring / History / Traffic"
+  },
+  "/diagnostics/speedlab": {
+    "id": "P090",
+    "title": "Duck Speed Lab"
+  },
+  "/diagnostics/doctor": {
+    "id": "P091",
+    "title": "Duck Doctor / Support"
+  },
+  "/diagnostics/retention": {
+    "id": "P092",
+    "title": "Retention / Storage Pressure"
+  },
+  "/system/lab": {
+    "id": "P093",
+    "title": "Lab / Acceptance / Fault Evidence"
+  },
+  "/easy/home": {
+    "id": "P094",
+    "title": "Easy Home"
+  },
+  "/easy/internet": {
+    "id": "P095",
+    "title": "Easy Internet"
+  },
+  "/easy/networks": {
+    "id": "P096",
+    "title": "Easy Networks / Wi-Fi"
+  },
+  "/easy/devices": {
+    "id": "P097",
+    "title": "Easy Devices / Access"
+  },
+  "/easy/publish": {
+    "id": "P098",
+    "title": "Easy Publish"
+  },
+  "/easy/care": {
+    "id": "P099",
+    "title": "Easy Care / Recovery"
+  }
+}

@@ -29,6 +29,7 @@ import (
 	"os"
 	"os/exec"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -254,6 +255,133 @@ func (c *LauncherClient) Show(ifname string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(out.String()), nil
+}
+
+// RouteAdd installs one allowedIP route onto the owned
+// tunnel interface. The launcher refuses route ops on
+// interfaces outside its ownership journal, so the call
+// can never hijack a foreign route.
+func (c *LauncherClient) RouteAdd(ifname, prefix string) error {
+	if _, err := netip.ParsePrefix(prefix); err != nil {
+		return fmt.Errorf("invalid route prefix %q: %w", prefix, err)
+	}
+	return c.sendOp(opLine("ROUTE_ADD", map[string]string{
+		"ifname": ifname,
+		"prefix": prefix,
+	}))
+}
+
+// RouteDel removes one owned allowedIP route. An absent
+// route is a satisfied delete (the same contract as
+// LINK_DEL's absent device).
+func (c *LauncherClient) RouteDel(ifname, prefix string) error {
+	if _, err := netip.ParsePrefix(prefix); err != nil {
+		return fmt.Errorf("invalid route prefix %q: %w", prefix, err)
+	}
+	return c.sendOp(opLine("ROUTE_DEL", map[string]string{
+		"ifname": ifname,
+		"prefix": prefix,
+	}))
+}
+
+// RouteShow returns the live `ip route show <prefix>` lines.
+// The adapter uses the readback to distinguish an idempotent
+// re-apply (route rides this device) from a conflicting
+// foreign route (refuse, never hijack).
+func (c *LauncherClient) RouteShow(ifname, prefix string) (string, error) {
+	if _, err := netip.ParsePrefix(prefix); err != nil {
+		return "", fmt.Errorf("invalid route prefix %q: %w", prefix, err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	conn, err := c.dialLocked()
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+	if _, err := io.WriteString(conn.Writer, "OP op=ROUTE_SHOW ifname="+ifname+" prefix="+prefix+"\nDONE\n"); err != nil {
+		return "", err
+	}
+	if err := conn.Writer.Flush(); err != nil {
+		return "", err
+	}
+	scanner := bufio.NewScanner(conn.Reader)
+	scanner.Buffer(make([]byte, 0, 4096), 256*1024)
+	var out strings.Builder
+	for scanner.Scan() {
+		line := scanner.Text()
+		switch {
+		case line == "OK":
+			return strings.TrimSpace(out.String()), nil
+		case strings.HasPrefix(line, "ERR "):
+			return "", errors.New(strings.TrimPrefix(line, "ERR "))
+		case strings.HasPrefix(line, "DATA "):
+			out.WriteString(strings.TrimPrefix(line, "DATA "))
+			out.WriteString("\n")
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return "", err
+	}
+	return "", errors.New("wg-launcher closed without a final response")
+}
+
+// RouteList returns the prefixes of every route riding the owned
+// device (`ip route show dev <ifname>`). The device is DuckOS-owned,
+// so its routes are product state: reconciliation deletes the ones
+// that left the desired set (peer prefix change, peer removal) and
+// never touches anything outside this device.
+func (c *LauncherClient) RouteList(ifname string) ([]string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	conn, err := c.dialLocked()
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	if _, err := io.WriteString(conn.Writer, "OP op=ROUTE_DEV ifname="+ifname+"\nDONE\n"); err != nil {
+		return nil, err
+	}
+	if err := conn.Writer.Flush(); err != nil {
+		return nil, err
+	}
+	scanner := bufio.NewScanner(conn.Reader)
+	scanner.Buffer(make([]byte, 0, 4096), 256*1024)
+	var out []string
+	for scanner.Scan() {
+		line := scanner.Text()
+		switch {
+		case line == "OK":
+			return out, nil
+		case strings.HasPrefix(line, "ERR "):
+			return nil, errors.New(strings.TrimPrefix(line, "ERR "))
+		case strings.HasPrefix(line, "DATA "):
+			fields := strings.Fields(strings.TrimPrefix(line, "DATA "))
+			if len(fields) > 0 {
+				// `ip route show dev <iface>` prints host routes bare
+				// ("10.66.66.2 scope link") — normalize to a canonical
+				// prefix so the launcher's ParsePrefix accepts the
+				// reconciliation deletes (live witness: the reconcile
+				// failed on the bare form and the whole WG service
+				// stayed disabled).
+				prefix := fields[0]
+				if !strings.Contains(prefix, "/") {
+					if addr, err := netip.ParseAddr(prefix); err == nil {
+						bits := 32
+						if addr.Is6() {
+							bits = 128
+						}
+						prefix = prefix + "/" + strconv.Itoa(bits)
+					}
+				}
+				out = append(out, prefix)
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return nil, errors.New("wg-launcher closed without a final response")
 }
 
 // dialConn is the agent-side connection the launcher

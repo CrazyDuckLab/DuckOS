@@ -133,3 +133,40 @@ func FuzzPrivateRouteInventory(f *testing.F) {
 		}
 	})
 }
+
+// TestPrivateRouteInventoryIPv6MetricPinned pins the CA-014
+// decoder/validator alignment: the decoder must not synthesize metric
+// 0 from an absent field for IPv6 (the recovery validator refuses
+// IPv6 metric 0, so admitting it at decode would make the rollback
+// capture fail on state the inventory itself admitted), while an
+// explicit metric decodes and validates, and IPv4 keeps its honest 0
+// default for absent metrics.
+func TestPrivateRouteInventoryIPv6MetricPinned(t *testing.T) {
+	tables := map[int]bool{10000: true}
+	withMetric := []byte(syntheticRouteV6)
+	routes, err := decodePrivateRoutes(withMetric, "ipv6", tables)
+	if err != nil {
+		t.Fatalf("explicit ipv6 metric must decode: %v", err)
+	}
+	for _, r := range routes {
+		if err := r.validate(); err != nil {
+			t.Fatalf("explicit ipv6 metric must validate: %v", err)
+		}
+	}
+
+	withoutMetric := []byte(`[{"dst":"2001:db8::1","table":10000,"dev":"testwan0","protocol":"4","flags":[],"pref":"medium"}]`)
+	if _, err := decodePrivateRoutes(withoutMetric, "ipv6", tables); err == nil {
+		t.Fatal("an ipv6 route without an explicit metric must be refused at decode")
+	}
+
+	v4WithoutMetric := []byte(`[{"dst":"default","table":"10000","gateway":"192.0.2.1","dev":"testwan0","protocol":"4","flags":["onlink"]}]`)
+	routes, err = decodePrivateRoutes(v4WithoutMetric, "ipv4", tables)
+	if err != nil {
+		t.Fatalf("ipv4 keeps the absent-metric default: %v", err)
+	}
+	for _, r := range routes {
+		if err := r.validate(); err != nil {
+			t.Fatalf("ipv4 metric 0 must validate: %v", err)
+		}
+	}
+}

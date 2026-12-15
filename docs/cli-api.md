@@ -1,12 +1,8 @@
 # CLI and API access
 
-## Beta.2 availability
+## Installed CLI
 
-The official installer payload contains `duck-api`, `duck-agent`, `duck-updater`,
-`duck-restore`, `duck-frr-launcher` and `duck-wg-launcher`. It does **not** contain
-or install the standalone `duck` CLI. The installed Web UI and authenticated
-public API are the normal operator entry points. Commands using `duck` elsewhere
-in the guides require a separately built CLI; do not assume it is on PATH.
+The release includes the web panel, the authenticated API and `/opt/duckos/current/bin/duck`. Use the absolute path when the CLI is outside your PATH.
 
 ## Build the CLI from source
 

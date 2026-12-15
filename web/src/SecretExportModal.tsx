@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { DuckMark } from "./icons";
+import { BrandMark } from "./icons";
 import {
   qrMatrix,
   validateExport,
@@ -159,7 +159,7 @@ function SecretExportSession({
       }}
     >
       <header className="secret-export__header">
-        <DuckMark />
+        <BrandMark />
         <div>
           <p className="secret-export__eyebrow">Private client export</p>
           <h2 id="secret-export-title">{title}</h2>

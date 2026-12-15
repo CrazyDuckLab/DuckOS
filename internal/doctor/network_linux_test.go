@@ -8,7 +8,7 @@ import "testing"
 // Mask) is written by the kernel in host byte order
 // (little-endian on x86_64); we byte-swap so the
 // resulting string is the canonical CIDR form
-// ("172.18.0.0" not "0.0.18.172"). Without the swap the
+// ("172.29.0.0" not "0.0.18.172"). Without the swap the
 // per-object RBAC filter rejects every real route (the
 // post-regex ValidateCIDRBody helper refuses '.' after
 // '/') and Owner-visible /api/v1/objects/network.route
@@ -21,10 +21,10 @@ func TestHexToIPByteSwap_RegressionRBACLive(t *testing.T) {
 		want string
 		note string
 	}{
-		{"000012AC", "172.18.0.0", "Destination / Gateway LE: 172.18.0.0"},
+		{"000012AC", "172.29.0.0", "Destination / Gateway LE: 172.29.0.0"},
 		{"00000000", "0.0.0.0", "Destination LE: 0.0.0.0 default route"},
 		{"0A000001", "1.0.0.10", "Destination LE: 10.0.0.1 -> dotted-quad"},
-		{"FE0112AC", "172.18.1.254", "Gateway LE: 172.18.1.254"},
+		{"FE0112AC", "172.29.1.254", "Gateway LE: 172.29.1.254"},
 	}
 	for _, c := range cases {
 		got, err := hexToIP(c.hex)
@@ -41,7 +41,7 @@ func TestHexToIPByteSwap_RegressionRBACLive(t *testing.T) {
 // TestHexToPrefixLength_RegressionRBACLive pins the
 // Mask -> "/N" conversion that the B-009 RBAC LIVE
 // recovery landed. Without it, the engine produces
-// non-canonical IDs like "172.18.0.0/255.255.0.0" that
+// non-canonical IDs like "172.29.0.0/255.255.0.0" that
 // ValidateCIDRBody refuses ('.' after '/') and the
 // per-object RBAC filter redacts every real route.
 func TestHexToPrefixLength_RegressionRBACLive(t *testing.T) {

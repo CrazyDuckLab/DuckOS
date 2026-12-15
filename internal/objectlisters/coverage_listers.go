@@ -30,7 +30,7 @@ func NewNetworkFirewallRuleLister(e ListerSource) engine.ObjectLister {
 	return engineLister{
 		kind: "network.firewall.rule",
 		eng:  e,
-		list: func(_ context.Context, _ ListerSource) ([]object.ViewObject, error) {
+		list: func(_ context.Context, _ string, _ ListerSource) ([]object.ViewObject, error) {
 			return nil, errCoveragePending
 		},
 	}
@@ -42,7 +42,7 @@ func NewNetworkFirewallSetLister(e ListerSource) engine.ObjectLister {
 	return engineLister{
 		kind: "network.firewall.set",
 		eng:  e,
-		list: func(_ context.Context, _ ListerSource) ([]object.ViewObject, error) {
+		list: func(_ context.Context, _ string, _ ListerSource) ([]object.ViewObject, error) {
 			return nil, errCoveragePending
 		},
 	}
@@ -55,7 +55,7 @@ func NewNetworkAddressLister(e ListerSource) engine.ObjectLister {
 	return engineLister{
 		kind: "network.address",
 		eng:  e,
-		list: func(ctx context.Context, eng ListerSource) ([]object.ViewObject, error) {
+		list: func(ctx context.Context, token string, eng ListerSource) ([]object.ViewObject, error) {
 			snap, err := eng.Doctor(ctx)
 			if err != nil {
 				return nil, err
@@ -100,7 +100,7 @@ func NewNetworkLeaseLister(e ListerSource) engine.ObjectLister {
 	return engineLister{
 		kind: "network.lease",
 		eng:  e,
-		list: func(_ context.Context, _ ListerSource) ([]object.ViewObject, error) {
+		list: func(_ context.Context, _ string, _ ListerSource) ([]object.ViewObject, error) {
 			return nil, errCoveragePending
 		},
 	}
@@ -111,7 +111,7 @@ func NewDNSZoneLister(e ListerSource) engine.ObjectLister {
 	return engineLister{
 		kind: "dns.zone",
 		eng:  e,
-		list: func(_ context.Context, _ ListerSource) ([]object.ViewObject, error) {
+		list: func(_ context.Context, _ string, _ ListerSource) ([]object.ViewObject, error) {
 			return nil, errCoveragePending
 		},
 	}
@@ -123,7 +123,7 @@ func NewDHCPSubnetLister(e ListerSource) engine.ObjectLister {
 	return engineLister{
 		kind: "dhcp.subnet",
 		eng:  e,
-		list: func(_ context.Context, _ ListerSource) ([]object.ViewObject, error) {
+		list: func(_ context.Context, _ string, _ ListerSource) ([]object.ViewObject, error) {
 			return nil, errCoveragePending
 		},
 	}
@@ -134,7 +134,7 @@ func NewBGPPeerLister(e ListerSource) engine.ObjectLister {
 	return engineLister{
 		kind: "bgp.peer",
 		eng:  e,
-		list: func(_ context.Context, _ ListerSource) ([]object.ViewObject, error) {
+		list: func(_ context.Context, _ string, _ ListerSource) ([]object.ViewObject, error) {
 			return nil, errCoveragePending
 		},
 	}
@@ -145,7 +145,7 @@ func NewOSPFAreaLister(e ListerSource) engine.ObjectLister {
 	return engineLister{
 		kind: "ospf.area",
 		eng:  e,
-		list: func(_ context.Context, _ ListerSource) ([]object.ViewObject, error) {
+		list: func(_ context.Context, _ string, _ ListerSource) ([]object.ViewObject, error) {
 			return nil, errCoveragePending
 		},
 	}
@@ -156,7 +156,7 @@ func NewISISAreaLister(e ListerSource) engine.ObjectLister {
 	return engineLister{
 		kind: "isis.area",
 		eng:  e,
-		list: func(_ context.Context, _ ListerSource) ([]object.ViewObject, error) {
+		list: func(_ context.Context, _ string, _ ListerSource) ([]object.ViewObject, error) {
 			return nil, errCoveragePending
 		},
 	}
@@ -167,7 +167,7 @@ func NewRouteMapLister(e ListerSource) engine.ObjectLister {
 	return engineLister{
 		kind: "route.map",
 		eng:  e,
-		list: func(_ context.Context, _ ListerSource) ([]object.ViewObject, error) {
+		list: func(_ context.Context, _ string, _ ListerSource) ([]object.ViewObject, error) {
 			return nil, errCoveragePending
 		},
 	}

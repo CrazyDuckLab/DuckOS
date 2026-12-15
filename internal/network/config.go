@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/CrazyDuckLab/DuckOS/internal/xray"
 	"io"
 	"net"
 	"net/netip"
@@ -15,13 +16,14 @@ import (
 )
 
 type Config struct {
-	Version     int               `json:"version"`
-	Interfaces  []Interface       `json:"interfaces"`
-	Routes      []Route           `json:"routes"`
-	PolicyRules []PolicyRule      `json:"policyRules,omitempty"`
-	Management  *ManagementPolicy `json:"managementPolicy,omitempty"`
-	Firewall    Firewall          `json:"firewall"`
-	DNS         DNS               `json:"dns"`
+	Version     int                `json:"version"`
+	XrayRouting *xray.RouterIntent `json:"xrayRouting,omitempty"`
+	Interfaces  []Interface        `json:"interfaces"`
+	Routes      []Route            `json:"routes"`
+	PolicyRules []PolicyRule       `json:"policyRules,omitempty"`
+	Management  *ManagementPolicy  `json:"managementPolicy,omitempty"`
+	Firewall    Firewall           `json:"firewall"`
+	DNS         DNS                `json:"dns"`
 }
 type Interface struct {
 	ID         string      `json:"id"`
@@ -36,12 +38,99 @@ type Interface struct {
 	AcceptRA   bool        `json:"acceptRA"`
 	Management bool        `json:"management"`
 	DHCPServer *DHCPServer `json:"dhcpServer,omitempty"`
+	// PPP dials a point-to-point upstream (PPPoE or plain L2TP)
+	// over this physical WAN link. When set, the interface itself
+	// carries no addressing: the dialer owns the ppp device, its
+	// address and the default route. Secrets are vault references,
+	// never plaintext.
+	PPP *PPPSettings `json:"ppp,omitempty"`
 }
+
+// PPP dialer settings. Protocol is "pppoe" (pppd + rp-pppoe over
+// the physical link) or "l2tp" (xl2tpd, plain RFC 2637 L2TPv2 over
+// UDP; L2TP/IPsec is deliberately unsupported). PasswordRef is a
+// vault reference; the rendered artifacts never contain secrets.
+type PPPSettings struct {
+	Protocol    string `json:"protocol"`
+	Username    string `json:"username"`
+	PasswordRef string `json:"passwordRef"`
+	// Server is the L2TP LNS address (IP or hostname); PPPoE
+	// discovers the AC on the wire and must leave it empty.
+	Server      string `json:"server,omitempty"`
+	ServiceName string `json:"serviceName,omitempty"`
+	ACName      string `json:"acName,omitempty"`
+	// MRU bounds the PPP receive unit; zero means "match MTU".
+	MRU int `json:"mru,omitempty"`
+	// Keepalive is the LCP echo interval in seconds; zero means
+	// the 30-second default.
+	Keepalive int `json:"keepalive,omitempty"`
+	// MSSClamp clamps forwarded TCP SYN segments leaving the ppp
+	// device to the path MTU; MSSClampPMTU picks PMTU-based
+	// clamping instead of the MRU-derived value.
+	MSSClamp     bool `json:"mssClamp,omitempty"`
+	MSSClampPMTU bool `json:"mssClampPMTU,omitempty"`
+}
+
+// pppoeServicePattern bounds the characters that may reach the
+// rendered peer file for ServiceName/ACName (config-injection guard).
+var pppTokenPattern = regexp.MustCompile(`^[A-Za-z0-9 .@_:-]{0,63}$`)
+
+// pppUserPattern bounds usernames written into pppd option files:
+// no whitespace, quotes or control characters.
+var pppUserPattern = regexp.MustCompile(`^[A-Za-z0-9.!#$%&'*+/=?^_` + "`" + `{|}~@-]{1,128}$`)
+
+// l2tpServerPattern accepts an IP literal or a hostname for the LNS.
+var l2tpServerPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
+
+func (p PPPSettings) Valid() error {
+	if p.Protocol != "pppoe" && p.Protocol != "l2tp" {
+		return errors.New("unsupported PPP protocol")
+	}
+	if !pppUserPattern.MatchString(p.Username) {
+		return errors.New("invalid PPP username")
+	}
+	if p.PasswordRef == "" || len(p.PasswordRef) > 256 {
+		return errors.New("PPP password reference is required")
+	}
+	if p.Protocol == "pppoe" {
+		if p.Server != "" {
+			return errors.New("PPPoE must not carry an L2TP server")
+		}
+		if !pppTokenPattern.MatchString(p.ServiceName) || !pppTokenPattern.MatchString(p.ACName) {
+			return errors.New("invalid PPPoE service or access-concentrator name")
+		}
+	} else {
+		if p.ServiceName != "" || p.ACName != "" {
+			return errors.New("L2TP must not carry PPPoE discovery settings")
+		}
+		if p.Server == "" || len(p.Server) > 253 || !l2tpServerPattern.MatchString(p.Server) {
+			return errors.New("L2TP requires a valid LNS server address")
+		}
+	}
+	if p.MRU < 0 || p.MRU > 9000 {
+		return errors.New("invalid PPP MRU")
+	}
+	if p.MSSClampPMTU && !p.MSSClamp {
+		return errors.New("MSSClampPMTU requires MSSClamp")
+	}
+	if p.Keepalive < 0 || p.Keepalive > 86400 {
+		return errors.New("invalid PPP keepalive")
+	}
+	return nil
+}
+
 type DHCPServer struct {
 	Start        string        `json:"start"`
 	End          string        `json:"end"`
 	LeaseSeconds int           `json:"leaseSeconds"`
 	Reservations []Reservation `json:"reservations"`
+	// Gateway overrides the router option pushed to clients. Empty
+	// means the computed default (the interface's own address); the
+	// scope editor renders the computed value and the compose carries
+	// the operator's override verbatim (live witness: the editor
+	// accepted gateway 10.50.0.254 while the render emitted the
+	// interface address 10.50.0.1 — the field was silently dropped).
+	Gateway string `json:"gateway,omitempty"`
 }
 type Reservation struct {
 	MAC      string `json:"mac"`
@@ -60,6 +149,14 @@ type Firewall struct {
 	Masquerade []string  `json:"masquerade"`
 	Forwards   []Forward `json:"forwards"`
 	Rules      []Rule    `json:"rules"`
+	// TunnelledNetworks declares the CLIENT networks reachable through
+	// product-managed tunnels (the WireGuard peers' allowedIPs). The
+	// forward chain renders explicit accepts for them — the lab's
+	// hand-inserted nft rules died on every Safe Apply because the
+	// table is product-owned (independent witness: outputs/
+	// codex-handoff-22a35fe REPORT finding 7 — the DNS Apply wiped the
+	// client forwarding and the stands needed hand repair).
+	TunnelledNetworks []string `json:"tunnelledNetworks,omitempty"`
 }
 type Forward struct {
 	ID         string `json:"id"`
@@ -78,12 +175,41 @@ type Rule struct {
 	DestinationPort int    `json:"destinationPort,omitempty"`
 }
 type DNS struct {
-	Upstreams []string `json:"upstreams"`
-	Records   []Record `json:"records"`
+	Upstreams      []string        `json:"upstreams"`
+	Records        []Record        `json:"records"`
+	LeakProtection *LeakProtection `json:"leakProtection,omitempty"`
 }
 type Record struct {
 	Name    string `json:"name"`
 	Address string `json:"address"`
+}
+
+// LeakProtection is the declared DNS routing policy for VPN-enabled
+// networks. Mode "redirect" forces every LAN DNS query to the router's
+// own resolver (nftables redirect) and blocks outbound DoT (tcp/853),
+// so a client with a hardcoded resolver cannot bypass the router's
+// upstream policy. Mode "off" leaves client-chosen resolvers alone.
+// DoH over 443 is deliberately not claimed as blockable here: it is
+// indistinguishable from HTTPS without TLS inspection.
+type LeakProtection struct {
+	Mode string `json:"mode"`
+}
+
+const (
+	LeakProtectionOff      = "off"
+	LeakProtectionRedirect = "redirect"
+)
+
+func (l *LeakProtection) Validate() error {
+	if l == nil {
+		return nil
+	}
+	switch l.Mode {
+	case LeakProtectionOff, LeakProtectionRedirect:
+		return nil
+	default:
+		return errors.New("leak protection mode must be off or redirect")
+	}
 }
 
 var identifier = regexp.MustCompile(`^[a-z][a-z0-9-]{0,47}$`)
@@ -108,6 +234,9 @@ func Decode(data json.RawMessage) (Config, error) {
 }
 
 func (c Config) Validate() error {
+	if err := c.validateXrayRouting(); err != nil {
+		return err
+	}
 	if len(c.Interfaces) == 0 && (len(c.DNS.Upstreams) != 0 || len(c.DNS.Records) != 0) {
 		return errors.New("DNS configuration requires a managed LAN")
 	}
@@ -193,6 +322,11 @@ func (c Config) Validate() error {
 		if i.DHCPServer != nil {
 			if err := validateDHCP(i); err != nil {
 				return fmt.Errorf("DHCP %s: %w", i.ID, err)
+			}
+		}
+		if i.PPP != nil {
+			if err := validatePPP(i); err != nil {
+				return fmt.Errorf("PPP %s: %w", i.ID, err)
 			}
 		}
 	}
@@ -335,6 +469,23 @@ func (c Config) Validate() error {
 		}
 		ports[key] = true
 	}
+	seenTun := map[string]bool{}
+	for _, raw := range c.Firewall.TunnelledNetworks {
+		p, err := netip.ParsePrefix(raw)
+		if err != nil {
+			return errors.New("tunnelled network is not a canonical prefix")
+		}
+		if p != p.Masked() {
+			return errors.New("tunnelled network host bits are set")
+		}
+		if p.Bits() == 0 {
+			return errors.New("tunnelled network must not be the whole address space")
+		}
+		if seenTun[p.String()] {
+			return errors.New("duplicate tunnelled network")
+		}
+		seenTun[p.String()] = true
+	}
 	for _, r := range c.Firewall.Rules {
 		if err := addID(r.ID); err != nil {
 			return err
@@ -367,7 +518,44 @@ func (c Config) Validate() error {
 			return errors.New("invalid local DNS record")
 		}
 	}
+	if err := c.DNS.LeakProtection.Validate(); err != nil {
+		return err
+	}
+	// Redirect-mode leak protection force-feeds the router's resolver:
+	// without a managed LAN listener there is nothing to redirect to,
+	// and the policy would blackhole every LAN resolver query.
+	if c.DNS.LeakProtection != nil && c.DNS.LeakProtection.Mode == LeakProtectionRedirect && lanCount == 0 {
+		return errors.New("DNS leak protection redirect requires a managed LAN")
+	}
 	return nil
+}
+
+// validatePPP enforces the dialer contract: PPP rides one physical
+// WAN link that carries no addressing of its own, and the tunnel
+// must not carry stale bridge/VLAN/management semantics. The ppp
+// device keeps the whole name budget (15 chars), so the underlying
+// link must have been rendered with that in mind — enforced by the
+// shared linkName pattern.
+func validatePPP(i Interface) error {
+	if i.Role != "wan" {
+		return errors.New("PPP requires a WAN role")
+	}
+	if i.Kind != "physical" || i.Parent != "" || i.VLAN != 0 {
+		return errors.New("PPP requires a plain physical link")
+	}
+	if i.DHCPClient != "none" || i.AcceptRA {
+		return errors.New("a PPP uplink must not request DHCP or RA")
+	}
+	if len(i.Addresses) != 0 {
+		return errors.New("a PPP uplink must not carry static addresses")
+	}
+	if i.Management {
+		return errors.New("PPP uplink cannot be the management interface")
+	}
+	if i.DHCPServer != nil {
+		return errors.New("PPP uplink cannot serve DHCP")
+	}
+	return i.PPP.Valid()
 }
 
 func validateDHCP(i Interface) error {

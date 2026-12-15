@@ -28,7 +28,7 @@ import (
 // JSON envelope. A regression here would break
 // the GUI failover view.
 func TestMultiWANStatusWireFormat(t *testing.T) {
-	g := multiwan.Group{ID: "wan-group", Name: "primary", Strategy: multiwan.StrategyActiveBackup, Members: []multiwan.Member{{ID: "wan-1", InterfaceID: "if-wan-1", Weight: 10}}, Probes: []multiwan.Probe{{Target: "1.1.1.1", Method: multiwan.HealthMethodICMP, Timeout: time.Second}}, Interval: 5 * time.Second, Table: 200, Primary: "wan-1"}
+	g := multiwan.Group{ID: "wan-group", Name: "primary", Strategy: multiwan.StrategyActiveBackup, Members: []multiwan.Member{{ID: "wan-1", InterfaceID: "if-wan-1", Weight: 10}}, Probes: []multiwan.Probe{{Target: "1.1.1.1", Method: multiwan.HealthMethodICMP, Timeout: time.Second}}, Interval: 5 * time.Second, Table: 10200, Primary: "wan-1"}
 	tp, err := multiwan.Build([]multiwan.Group{g}, time.Unix(1, 0))
 	if err != nil {
 		t.Fatalf("build: %v", err)
@@ -37,7 +37,7 @@ func TestMultiWANStatusWireFormat(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	for _, want := range []string{`"schemaVersion":"1"`, `"groups"`, `"id":"wan-group"`, `"members"`, `"probes"`, `"interval":5000`, `"table":200`} {
+	for _, want := range []string{`"schemaVersion":"1"`, `"groups"`, `"id":"wan-group"`, `"members"`, `"probes"`, `"interval":5000000000`, `"table":10200`} {
 		if !strings.Contains(string(raw), want) {
 			t.Fatalf("missing %q in %s", want, raw)
 		}

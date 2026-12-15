@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/CrazyDuckLab/DuckOS/internal/network"
 	"github.com/CrazyDuckLab/DuckOS/internal/safeapply"
@@ -37,9 +38,31 @@ type ManagedRoutingDeps struct {
 	NetworkStoreDir     string
 	OwnerAllowByLink    map[string]bool
 	RegisteredNeighbors map[string]bool
+	// PPPSecretsWriter optionally wires the dialer channel. When
+	// nil the managed routing adapter stays fail-closed: any
+	// candidate that dials PPP is refused in preflight.
+	PPPSecretsWriter network.PPPSecretsWriter
+	// DNSArtifactsDir optionally wires the dedicated dnsmasq
+	// configuration artifact directory. When empty the DNS channel
+	// stays fail-closed: any candidate that changes the rendered
+	// dnsmasq configuration is refused in preflight.
+	DNSArtifactsDir string
+	// DNSService optionally wires dnsmasq convergence after the
+	// configuration artifact moves. Required together with
+	// DNSArtifactsDir for the DNS channel to admit candidates.
+	DNSService    network.DNSServiceControl
+	RouterService network.RouterServiceControl
+	// RouteLauncher optionally wires the scoped privileged route
+	// transport that owns the general-UDP TPROXY local-route pair.
+	// When nil a UDP-proxy candidate is refused fail-closed.
+	RouteLauncher tproxyRouteLauncher
 	// AdapterFactory is optional. When nil, NewManagedRoutingService uses
 	// the production factory that calls network.NewManagedRoutingAdapter.
 	AdapterFactory AdapterFactory
+	// PostFirewallApply, when wired, runs after every firewall-affecting
+	// apply (the re-rendered input chain carries no agent-owned rules —
+	// the VXLAN underlay accepts; two-VM witness).
+	PostFirewallApply func()
 }
 
 // NewManagedRoutingService is the R1.4 wiring entry point. It builds the
@@ -97,6 +120,65 @@ func NewManagedRoutingService(deps ManagedRoutingDeps) (*NetworkService, error) 
 			if err := a.SetLiveLinkAdopter(network.NewNetlinkLiveLinkAdopter()); err != nil {
 				return nil, err
 			}
+			// Composition seam: after every firewall-affecting apply
+			// the re-rendered input chain carries no agent-owned rules;
+			// the root binds the VXLAN underlay reinstall here.
+			if d.PostFirewallApply != nil {
+				a.SetPostFirewallApply(d.PostFirewallApply)
+			}
+			// Dialer channel (PPPoE / plain L2TP). The secrets
+			// writer is the only optional dependency; when absent
+			// the adapter refuses every PPP candidate fail-closed.
+			if d.PPPSecretsWriter != nil {
+				files, err := network.OpenPPPArtifacts(StandardWanPPPDir)
+				if err != nil {
+					return nil, fmt.Errorf("open PPP artifact directory: %w", err)
+				}
+				if err := a.AttachPPPRuntime(files, network.NewSystemdPPPController(), d.PPPSecretsWriter); err != nil {
+					return nil, err
+				}
+			}
+			// DNS service channel (dnsmasq configuration + convergence).
+			// Both halves must be wired together; when the artifact
+			// directory is configured but convergence is not, the
+			// composition is refused so a Safe Apply can never swap
+			// the configuration without converging the service.
+			if d.DNSArtifactsDir != "" {
+				if d.DNSService == nil {
+					return nil, errors.New("DNS artifacts directory requires DNS service convergence")
+				}
+				files, err := network.OpenDNSArtifacts(d.DNSArtifactsDir)
+				if err != nil {
+					return nil, fmt.Errorf("open DNS artifact directory: %w", err)
+				}
+				if err := a.AttachDNSArtifacts(files); err != nil {
+					return nil, err
+				}
+				if err := a.AttachDNSService(d.DNSService); err != nil {
+					return nil, err
+				}
+				// F5: the rendered dnsmasq candidate must pass the
+				// daemon's own parser before any live swap.
+				if err := a.SetDNSSyntaxCheck(network.CheckDNSMasq); err != nil {
+					return nil, err
+				}
+				// The bindability preflight refuses a candidate whose
+				// service ports a foreign listener holds — before any
+				// effect (live witness: a distro dnsmasq.service on :53).
+				if err := a.SetDNSBindabilityCheck(network.CheckDNSMasqBindability); err != nil {
+					return nil, err
+				}
+			}
+			if d.RouterService != nil {
+				if err := a.AttachRouterService(d.RouterService); err != nil {
+					return nil, err
+				}
+			}
+			if d.RouteLauncher != nil {
+				if err := a.AttachRouteLauncher(d.RouteLauncher); err != nil {
+					return nil, err
+				}
+			}
 			return a, nil
 		}
 	}
@@ -109,16 +191,46 @@ func NewManagedRoutingService(deps ManagedRoutingDeps) (*NetworkService, error) 
 	if err != nil {
 		return nil, err
 	}
+	startupSnapshot, err := store.Snapshot()
+	if err != nil {
+		_ = store.Close()
+		return nil, err
+	}
+	startupConfig, err := network.Decode(startupSnapshot.Current.Config)
+	if err != nil {
+		_ = store.Close()
+		return nil, err
+	}
+	if startupConfig.XrayRouting != nil && deps.RouterService == nil {
+		_ = store.Close()
+		return nil, errors.New("confirmed Xray routing requires its runtime control")
+	}
 	controller, err := safeapply.Open(store, adapter)
 	if err != nil {
 		_ = store.Close()
 		return nil, err
+	}
+	if deps.RouterService != nil && startupConfig.XrayRouting != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		err = deps.RouterService.Restore(ctx, startupConfig.XrayRouting)
+		cancel()
+		if err != nil {
+			_ = controller.Close()
+			_ = store.Close()
+			return nil, err
+		}
 	}
 	service, err := NewNetworkService(controller)
 	if err != nil {
 		_ = store.Close()
 		return nil, err
 	}
+	if observer, ok := deps.RouterService.(interface {
+		RouterStatus() network.RouterServiceStatus
+	}); ok {
+		service.routerStatus = observer.RouterStatus
+	}
+
 	if err := service.StartupVerify(context.Background(), deps.BootKernel, deps.Enrollment); err != nil {
 		// Boot-kernel gate failed. Keep the service available so the API
 		// surface can report the failure; the second-stage gate stays in
@@ -211,4 +323,13 @@ const (
 // network journal. Callers must not assume it exists.
 func ResolveNetworkStateDir() string {
 	return filepath.Join(StandardPrivateAgentDir, "network")
+}
+
+// tproxyRouteLauncher adapts the concrete route launcher client to
+// the adapter's transport seam.
+type tproxyRouteLauncher interface {
+	TProxyUp(ctx context.Context) error
+	TProxyDown(ctx context.Context) error
+	RouteShow(ctx context.Context, table int) (string, error)
+	Available() bool
 }

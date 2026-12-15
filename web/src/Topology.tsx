@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Overview } from "../../shared/api/types";
-import { DuckMark, Icon } from "./icons";
+import { BrandMark, Icon } from "./icons";
 import { formatTime } from "./format";
 import "./Topology.css";
 
@@ -95,7 +95,7 @@ export function Topology({
             aria-label="Observed host and interface relationships"
           >
             <div className="topology__host">
-              <DuckMark />
+              <BrandMark />
               <strong>{data.system.hostname || "DuckOS host"}</strong>
               <span>Local Linux host</span>
             </div>

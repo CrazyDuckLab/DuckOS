@@ -1,24 +1,10 @@
 # Getting started
 
-This page describes the path from a fresh install to a configured
-DuckOS V1 beta system. It assumes you have already installed DuckOS
-on supported hardware, a VM, or an edge node. The installation procedure
-lives in [`docs/install.md`](../install.md); the hardware support matrix
-lives in [`docs/hardware-support.md`](../hardware-support.md).
-
-DuckOS V1 is an **early beta**. Many of the controls described in this
-guide exist in the UI but are not yet wired to live network activation.
-The current state of every area is documented in
-[`docs/beta-limitations.md`](../beta-limitations.md). Do not deploy DuckOS
-on a production gateway.
+Start with the [Debian 13 installation guide](../install.md) and [platform matrix](../compatibility.md).
 
 ## What you should have ready
 
-- The DuckOS installation image that matches your target architecture
-  (`amd64`, `arm64`, or `armv7`). The V1 beta is qualified for **amd64**
-  on Debian 13 host targets. ARM64 and ARMv7 are official artifacts with build verification, but
-  did not receive the complete AMD64 live matrix. Fresh installation is required;
-  there is no qualified beta.1 → beta.2 upgrade.
+- The DuckOS package matching your target architecture.
 - An isolated test network — never the same physical network as a
   production router.
 - A second way to reach the device out-of-band (a serial console, a
@@ -75,7 +61,7 @@ If you are an administrator who needs the dense Full Mode view, click
 
 Beta.2 includes qualified WireGuard and Xray runtime paths. This does not make
 every catalog page a qualified configuration workflow. Check
-[beta limitations](../beta-limitations.md) and [release notes](../release-notes.md).
+[platform matrix](../compatibility.md) and [release notes](../release-notes.md).
 Network changes require the documented validation, Safe Apply and confirmation
 path; preserve the active management interface and console access. Do not apply
 rendered Linux configuration by hand to bypass an unavailable UI operation.

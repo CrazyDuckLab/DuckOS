@@ -228,7 +228,27 @@ export function loadPersisted(): Partial<PersistedPrefs> | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null) return null;
-    return parsed as Partial<PersistedPrefs>;
+    // Keep only known-good values; anything else (older schema, manual
+    // edits) falls back to the in-memory default for that key.
+    const out: Partial<PersistedPrefs> = {};
+    if (
+      parsed.locale === "en" ||
+      parsed.locale === "ru" ||
+      parsed.locale === "de" ||
+      parsed.locale === "es"
+    )
+      out.locale = parsed.locale;
+    if (parsed.mode === "easy" || parsed.mode === "full")
+      out.mode = parsed.mode;
+    if (
+      parsed.theme === "system" ||
+      parsed.theme === "light" ||
+      parsed.theme === "dark"
+    )
+      out.theme = parsed.theme;
+    if (typeof parsed.sidebarCollapsed === "boolean")
+      out.sidebarCollapsed = parsed.sidebarCollapsed;
+    return out;
   } catch {
     return null;
   }

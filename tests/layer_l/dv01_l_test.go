@@ -94,7 +94,7 @@ func TestDV01RestartPreservesIdentity(t *testing.T) {
 	fa := newFakeAgentSocket(t)
 	first := engine.New(fa.socketPath, "test")
 	objectlisters.RegisterAllWithRealSourcesAndLinuxSource(first, nil, nil, nil, nil)
-	col1, err := first.ObjectList(context.Background(), "network.interface", object.CollectionParams{})
+	col1, err := first.ObjectList(context.Background(), "", "network.interface", object.CollectionParams{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestDV01RestartPreservesIdentity(t *testing.T) {
 	}
 	second := engine.New(fa.socketPath, "test")
 	objectlisters.RegisterAllWithRealSourcesAndLinuxSource(second, nil, nil, nil, nil)
-	col2, err := second.ObjectList(context.Background(), "network.interface", object.CollectionParams{})
+	col2, err := second.ObjectList(context.Background(), "", "network.interface", object.CollectionParams{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestDV01DisabledDaemonProducesTypedUnavailable(t *testing.T) {
 	atomic.StoreInt32(&fa.active, 0)
 	e := engine.New(fa.socketPath, "test")
 	objectlisters.RegisterAllWithRealSourcesAndLinuxSource(e, nil, nil, nil, nil)
-	col, err := e.ObjectList(context.Background(), "network.interface", object.CollectionParams{})
+	col, err := e.ObjectList(context.Background(), "", "network.interface", object.CollectionParams{})
 	if err != nil {
 		t.Fatal(err)
 	}

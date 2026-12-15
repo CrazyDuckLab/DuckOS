@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -39,6 +40,7 @@ func TestH08UnauthorizedUpdaterPeerHelper(t *testing.T) {
 }
 
 func TestH08UpdaterRejectsUnauthorizedPeer(t *testing.T) {
+	requireInitialUserNamespace(t)
 	if os.Geteuid() != 0 {
 		t.Skip("requires root only to create unprivileged peer")
 	}
@@ -88,5 +90,20 @@ func TestH08UpdaterRejectsUnauthorizedPeer(t *testing.T) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65534, Gid: 65534}}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("unauthorized peer test: %v %s", err, out)
+	}
+}
+
+// requireInitialUserNamespace skips when the process sits in a
+// non-identity user namespace (the rootless isolation runner): uid/gid
+// translation — setuid peers, chown to host groups — is not mapped
+// there, so these tests cannot execute. Run them as real root via
+// scripts/check-privileged.sh instead.
+func requireInitialUserNamespace(t *testing.T) {
+	t.Helper()
+	if raw, err := os.ReadFile("/proc/self/uid_map"); err == nil {
+		fields := strings.Fields(string(raw))
+		if len(fields) == 3 && fields[0] == "0" && fields[1] != "0" {
+			t.Skipf("requires the initial user namespace (real uid/gid semantics); use scripts/check-privileged.sh")
+		}
 	}
 }

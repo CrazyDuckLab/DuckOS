@@ -12,8 +12,21 @@ import (
 	"github.com/CrazyDuckLab/DuckOS/internal/object"
 )
 
+// shortTempDir returns a temporary directory short enough to bind
+// unix sockets on every supported host: darwin's 104-byte sun_path
+// limit overflows when t.TempDir() embeds a long test name.
+func shortTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "duckos-t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
 func TestAgentLinuxSourceFetchesOverUnixSocket(t *testing.T) {
-	dir := t.TempDir()
+	dir := shortTempDir(t)
 	sock := filepath.Join(dir, "agent.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {

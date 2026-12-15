@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DuckOS browser harness</title>
+    <style>
+      body { font-family: -apple-system, system-ui, sans-serif; margin: 0; padding: 12px; }
+      #root { min-height: 100vh; }
+      .harness-note {
+        position: fixed; bottom: 4px; right: 8px; font-size: 10px;
+        color: #999; z-index: 9999; user-select: none; pointer-events: none;
+      }
+      /* Mirror the production table contract under test. */
+      .v4-table { border-collapse: collapse; width: 100%; }
+      .v4-table th, .v4-table td { text-align: left; padding: 8px 12px; border-bottom: 1px solid #e5e5ea; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <div class="harness-note">browser fixture — not production API evidence</div>
+    <script>
+      (function () {
+        var ifaces = (window.__duckosEasyInterfaces || []).filter(function (i) {
+          var mode = window.__duckosEasyMode || "easy";
+          return mode === "full" || i.name !== "lo";
+        });
+        var root = document.getElementById("root");
+        if (!ifaces.length) {
+          var empty = document.createElement("p");
+          empty.setAttribute("data-empty", "true");
+          empty.textContent = "No interfaces.";
+          root.appendChild(empty);
+          return;
+        }
+        var table = document.createElement("table");
+        table.className = "v4-table";
+        var thead = document.createElement("thead");
+        var hr = document.createElement("tr");
+        ["Interface", "Address", "State"].forEach(function (label) {
+          var th = document.createElement("th");
+          th.textContent = label;
+          hr.appendChild(th);
+        });
+        thead.appendChild(hr);
+        table.appendChild(thead);
+        var tbody = document.createElement("tbody");
+        ifaces.forEach(function (i) {
+          var tr = document.createElement("tr");
+          [i.name, (i.addresses && i.addresses[0] ? i.addresses[0].address : "\u2014"), i.state].forEach(function (v) {
+            var td = document.createElement("td");
+            td.textContent = String(v);
+            tr.appendChild(td);
+          });
+          tbody.appendChild(tr);
+        });
+        table.appendChild(tbody);
+        root.appendChild(table);
+        // Mirror the production EasyV2 meta line: the count covers the
+        // filtered list (Easy Mode excludes `lo`), same contract the
+        // Easy Mode counter test locks in.
+        var meta = document.createElement("div");
+        meta.className = "v4-page-meta";
+        meta.textContent = ifaces.length + " interfaces";
+        root.appendChild(meta);
+      })();
+    </script>
+  </body>
+</html>

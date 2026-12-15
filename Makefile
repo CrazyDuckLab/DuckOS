@@ -1,5 +1,5 @@
 SHELL := /bin/bash
-.PHONY: bootstrap deps format check check-cross test build build-all
+.PHONY: bootstrap deps format check check-cross test test-privileged build build-all
 bootstrap:
 	bash scripts/bootstrap.sh
 deps:
@@ -8,6 +8,8 @@ format:
 	bash -c 'set -euo pipefail; source scripts/env.sh; gofmt -w cmd internal pkg packaging tests; node scripts/schema.mjs; npm --prefix web run format'
 check test:
 	bash scripts/check.sh
+test-privileged:
+	bash scripts/check-privileged.sh
 check-cross:
 	bash scripts/check-cross.sh
 build:

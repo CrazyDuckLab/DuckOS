@@ -54,14 +54,19 @@ import (
 // here is a deliberate, code-reviewed decision; the
 // switch in handleOpLine is the gate.
 const (
-	VerbLinkAdd  = "LINK_ADD"
-	VerbLinkDel  = "LINK_DEL"
-	VerbAddrAdd  = "ADDR_ADD"
-	VerbAddrDel  = "ADDR_DEL"
-	VerbLinkUp   = "LINK_UP"
-	VerbLinkDown = "LINK_DOWN"
-	VerbWGSet    = "WG_SET"
-	VerbWGShow   = "WG_SHOW"
+	VerbLinkAdd   = "LINK_ADD"
+	VerbLinkDel   = "LINK_DEL"
+	VerbAddrAdd   = "ADDR_ADD"
+	VerbAddrDel   = "ADDR_DEL"
+	VerbLinkUp    = "LINK_UP"
+	VerbLinkDown  = "LINK_DOWN"
+	VerbRouteAdd  = "ROUTE_ADD"
+	VerbRouteDel  = "ROUTE_DEL"
+	VerbRouteShow = "ROUTE_SHOW"
+	VerbRouteList = "ROUTE_LIST" // journal readback (audit)
+	VerbRouteDev  = "ROUTE_DEV"  // kernel routes riding the device
+	VerbWGSet     = "WG_SET"
+	VerbWGShow    = "WG_SHOW"
 )
 
 // canonicalInterfacePattern is the only interface name
@@ -125,8 +130,11 @@ type Op struct {
 	// LINK_ADD
 	Kind string
 
-	// ADDR_*
+	// ADDR_* / ROUTE_*
 	Address string // canonical prefix string
+
+	// ROUTE_*
+	Prefix string // canonical destination prefix of the owned route
 
 	// WG_SET
 	ListenPort     int
@@ -200,6 +208,8 @@ func ParseOp(line string) (Op, error) {
 			op.Kind = val
 		case "address":
 			op.Address = val
+		case "prefix":
+			op.Prefix = val
 		case "listen_port":
 			n, err := strconv.Atoi(val)
 			if err != nil {
@@ -241,7 +251,8 @@ func ParseOp(line string) (Op, error) {
 func (o Op) Validate() error {
 	switch o.Verb {
 	case VerbLinkAdd, VerbLinkDel, VerbAddrAdd, VerbAddrDel,
-		VerbLinkUp, VerbLinkDown, VerbWGSet, VerbWGShow:
+		VerbLinkUp, VerbLinkDown, VerbRouteAdd, VerbRouteDel,
+		VerbRouteShow, VerbRouteList, VerbRouteDev, VerbWGSet, VerbWGShow:
 	default:
 		return fmt.Errorf("unknown verb: %q", o.Verb)
 	}
@@ -257,6 +268,12 @@ func (o Op) Validate() error {
 		if _, err := netip.ParsePrefix(o.Address); err != nil {
 			return fmt.Errorf("address %q: %v", o.Address, err)
 		}
+	case VerbRouteAdd, VerbRouteDel, VerbRouteShow:
+		if _, err := netip.ParsePrefix(o.Prefix); err != nil {
+			return fmt.Errorf("route prefix %q: %v", o.Prefix, err)
+		}
+	case VerbRouteList:
+		// Only the interface matters; no prefix is carried.
 	case VerbWGSet:
 		// listen_port=0 is reserved: the kernel
 		// treats it as "auto-pick" but DuckOS does

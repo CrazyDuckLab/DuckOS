@@ -28,7 +28,7 @@
 //                         traversal / agent-unavailable
 //                         (no host wired)
 //
-// The test runs on duck-dev-01 against the real Linux
+// The test runs on duck-lab-a against the real Linux
 // kernel + filesystem + process boundary. There is no
 // "xray daemon" or "kernel module" to spin up — the
 // Agent itself is the runtime (it owns the durable

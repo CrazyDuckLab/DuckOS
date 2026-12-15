@@ -355,3 +355,43 @@ func TestH09JournalFailureNeverClaimsCommit(t *testing.T) {
 		})
 	}
 }
+
+// TestH09DriftedRootSelfHeals: a restore root left with a foreign owner
+// (live witness on duck-lab-b: restore-live duckos:duckos 0700 after a
+// home-dir chown during lab work) must be repaired back to the installer
+// contract (root:root 0700) at Open, not crash-loop the unit with a bare
+// "permission denied". The unit holds CAP_CHOWN for exactly this repair.
+func TestH09DriftedRootSelfHeals(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("the ownership repair needs CAP_CHOWN (Linux runners run as root)")
+	}
+	dir := t.TempDir()
+	for _, p := range []string{"source", "live", "state"} {
+		if err := os.MkdirAll(filepath.Join(dir, p), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drift := filepath.Join(dir, "live")
+	if err := os.Chown(drift, 65534, 65534); err != nil { // nobody:nogroup
+		t.Skipf("cannot chown the fixture in this environment: %v", err)
+	}
+	svc, err := Open(
+		filepath.Join(dir, "source"),
+		drift,
+		filepath.Join(dir, "state"),
+	)
+	if err != nil {
+		t.Fatalf("Open must self-heal a drifted root: %v", err)
+	}
+	svc.Close()
+	st, err := os.Stat(drift)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Sys().(*syscall.Stat_t).Uid != 0 || st.Sys().(*syscall.Stat_t).Gid != 0 {
+		t.Fatalf("the drifted root must be back to root:root, got %d:%d", st.Sys().(*syscall.Stat_t).Uid, st.Sys().(*syscall.Stat_t).Gid)
+	}
+	if st.Mode().Perm() != 0o700 {
+		t.Fatalf("the repaired root must keep 0700 privacy, got %v", st.Mode().Perm())
+	}
+}

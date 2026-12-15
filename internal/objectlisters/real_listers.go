@@ -34,7 +34,10 @@ import (
 // makes the production wiring explicit.
 type ListerSource interface {
 	Doctor(context.Context) (doctor.Snapshot, error)
-	QoS(context.Context) (qos.Status, error)
+	// QoS reads the privileged QoS topology; the forwarded operator
+	// token is required because the Agent re-authorizes even reads
+	// against Observe.
+	QoS(context.Context, string) (qos.Status, error)
 }
 
 // engineLister is the tiny adapter that backs every real
@@ -47,7 +50,7 @@ type ListerSource interface {
 type engineLister struct {
 	kind string
 	eng  ListerSource
-	list func(ctx context.Context, e ListerSource) ([]object.ViewObject, error)
+	list func(ctx context.Context, token string, e ListerSource) ([]object.ViewObject, error)
 }
 
 func (l engineLister) Kind() string { return l.kind }
@@ -57,7 +60,7 @@ func (l engineLister) Kind() string { return l.kind }
 // than MaxCollectionItems rows. A snapshotID is derived from the
 // source content so the caller can echo it back for diff-style
 // pagination. The Engine call is bounded by the supplied ctx.
-func (l engineLister) List(ctx context.Context, params object.CollectionParams) (object.Collection, error) {
+func (l engineLister) List(ctx context.Context, token string, params object.CollectionParams) (object.Collection, error) {
 	if l.eng == nil {
 		return object.Collection{
 			SnapshotID: l.fallbackSnapshotID("engine-not-wired"),
@@ -70,7 +73,7 @@ func (l engineLister) List(ctx context.Context, params object.CollectionParams) 
 			}},
 		}, nil
 	}
-	items, err := l.list(ctx, l.eng)
+	items, err := l.list(ctx, token, l.eng)
 	if err != nil {
 		return object.Collection{
 			SnapshotID: l.fallbackSnapshotID("engine-error"),
@@ -164,8 +167,8 @@ func NewQoSClassLister(e ListerSource) engine.ObjectLister {
 	return engineLister{
 		kind: "qos.class",
 		eng:  e,
-		list: func(ctx context.Context, eng ListerSource) ([]object.ViewObject, error) {
-			st, err := eng.QoS(ctx)
+		list: func(ctx context.Context, token string, eng ListerSource) ([]object.ViewObject, error) {
+			st, err := eng.QoS(ctx, token)
 			if err != nil {
 				return nil, err
 			}
@@ -221,7 +224,7 @@ func NewNetworkInterfaceLister(e ListerSource) engine.ObjectLister {
 	return engineLister{
 		kind: "network.interface",
 		eng:  e,
-		list: func(ctx context.Context, eng ListerSource) ([]object.ViewObject, error) {
+		list: func(ctx context.Context, token string, eng ListerSource) ([]object.ViewObject, error) {
 			snap, err := eng.Doctor(ctx)
 			if err != nil {
 				return nil, err
@@ -276,7 +279,7 @@ func NewNetworkRouteLister(e ListerSource) engine.ObjectLister {
 	return engineLister{
 		kind: "network.route",
 		eng:  e,
-		list: func(ctx context.Context, eng ListerSource) ([]object.ViewObject, error) {
+		list: func(ctx context.Context, token string, eng ListerSource) ([]object.ViewObject, error) {
 			snap, err := eng.Doctor(ctx)
 			if err != nil {
 				return nil, err

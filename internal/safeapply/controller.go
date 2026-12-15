@@ -43,6 +43,14 @@ type Controller struct {
 	expires     time.Time // In-process monotonic deadline; restart always rolls back.
 }
 
+// ErrBeforeEffects marks an ApplyRequest failure that provably happened
+// before any host mutation and before the durable journal admitted the
+// transaction (preflight refusal, lost before-state capture, invalid
+// recovery evidence). The worker turns this signal into a durable
+// admission tombstone bound to the transaction identity so the Engine
+// can converge its pending without any extra IPC authority.
+var ErrBeforeEffects = errors.New("refused before any host effect")
+
 // Open performs recovery before admitting new work. The caller owns Store and
 // must keep it open until Close has completed. Pending state is never resumed
 // or confirmed implicitly, including when its deadline has not expired.
@@ -116,7 +124,7 @@ func (c *Controller) ApplyRequest(expected, requestID string, candidate json.Raw
 	cancel()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "safeapply: Preflight failed requestID=%s err=%q\n", requestID, err.Error())
-		return state.Transaction{}, fmt.Errorf("candidate preflight failed; live state unchanged: %w", err)
+		return state.Transaction{}, fmt.Errorf("candidate preflight failed; live state unchanged: %w: %w", ErrBeforeEffects, err)
 	}
 	var recovery json.RawMessage
 	if adapter, ok := c.adapter.(SnapshotAdapter); ok {
@@ -125,10 +133,10 @@ func (c *Controller) ApplyRequest(expected, requestID string, candidate json.Raw
 		cancel()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "safeapply: Capture failed requestID=%s err=%q\n", requestID, err.Error())
-			return state.Transaction{}, fmt.Errorf("could not preserve host before-state; live state unchanged: %w", err)
+			return state.Transaction{}, fmt.Errorf("could not preserve host before-state; live state unchanged: %w: %w", ErrBeforeEffects, err)
 		}
 		if len(recovery) == 0 || !json.Valid(recovery) {
-			return state.Transaction{}, errors.New("invalid host recovery evidence; live state unchanged")
+			return state.Transaction{}, fmt.Errorf("invalid host recovery evidence; live state unchanged: %w", ErrBeforeEffects)
 		}
 	}
 	tx, err := c.store.PrepareRequest(expected, requestID, candidate, actor, reason, recovery)

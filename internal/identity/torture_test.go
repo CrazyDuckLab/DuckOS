@@ -21,7 +21,7 @@ func freshService(t *testing.T) (*Service, string) {
 	if _, err := s.Enroll("owner", testPassword); err != nil {
 		t.Fatal(err)
 	}
-	tok, _, err := s.Login("owner", testPassword)
+	tok, _, err := s.Login("owner", testPassword, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func makeUser(t *testing.T, s *Service, ownerTok, name string, role Role, passwo
 	if _, err := s.CreateUser(ownerTok, name, password, role); err != nil {
 		t.Fatal(err)
 	}
-	tok, _, err := s.Login(name, password)
+	tok, _, err := s.Login(name, password, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestTorture_DisabledUserBlocked(t *testing.T) {
 	if err := s.UpdateUser(tok, mustGetUserID(t, s, tok, "alice"), NetworkAdmin, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.Login("alice", "Pa55word!Longer1!"); err != ErrUnauthorized {
+	if _, _, err := s.Login("alice", "Pa55word!Longer1!", ""); err != ErrUnauthorized {
 		t.Fatalf("disabled user login must fail with ErrUnauthorized, got %v", err)
 	}
 }
@@ -191,9 +191,9 @@ func TestTorture_RateLimitBounded(t *testing.T) {
 	s, _ := freshService(t)
 	defer s.Close()
 	for i := 0; i < 10; i++ {
-		_, _, _ = s.Login("nobody", "wrong")
+		_, _, _ = s.Login("nobody", "wrong", "")
 	}
-	if _, _, err := s.Login("nobody", "wrong"); err != ErrRateLimited {
+	if _, _, err := s.Login("nobody", "wrong", ""); err != ErrRateLimited {
 		t.Fatalf("11th attempt must yield ErrRateLimited, got %v", err)
 	}
 }
@@ -262,13 +262,13 @@ func TestTorture_CrossUserRevoke(t *testing.T) {
 	defer s.Close()
 	aliceTok := makeUser(t, s, tok, "alice", NetworkAdmin, "Pa55word!Longer1!")
 	// Open a second Owner session.
-	owner2Tok, _, err := s.Login("owner", testPassword)
+	owner2Tok, _, err := s.Login("owner", testPassword, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Alice opens a second session; we capture its ID via
 	// the second login's Session return value.
-	alice2Tok, alice2Sess, err := s.Login("alice", "Pa55word!Longer1!")
+	alice2Tok, alice2Sess, err := s.Login("alice", "Pa55word!Longer1!", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +309,7 @@ func TestTorture_SelfRevokeAllowed(t *testing.T) {
 	s, tok := freshService(t)
 	defer s.Close()
 	// Open a second session for the same owner.
-	tok2, sess2, err := s.Login("owner", testPassword)
+	tok2, sess2, err := s.Login("owner", testPassword, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -346,7 +346,7 @@ func TestTorture_LastOwnerPreserved(t *testing.T) {
 		t.Fatalf("expected owner-preservation error, got %v", err)
 	}
 	// Service must still be functional.
-	if _, _, err := s.Login("owner", testPassword); err != nil {
+	if _, _, err := s.Login("owner", testPassword, ""); err != nil {
 		t.Fatalf("service must survive owner-preservation rejection, got %v", err)
 	}
 	// Audit must not have been corrupted.
@@ -373,7 +373,7 @@ func TestTorture_SessionsListIsolation(t *testing.T) {
 	defer s.Close()
 	aliceTok := makeUser(t, s, tok, "alice", NetworkAdmin, "Pa55word!Longer1!")
 	// Open a second Owner session.
-	tok2, _, err := s.Login("owner", testPassword)
+	tok2, _, err := s.Login("owner", testPassword, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,19 +411,22 @@ func TestTorture_ConcurrentLogins(t *testing.T) {
 	for i := 0; i < N; i++ {
 		go func() {
 			defer wg.Done()
-			_, _, err := s.Login("owner", testPassword)
+			_, _, err := s.Login("owner", testPassword, "")
 			if err == nil {
 				atomic.AddInt32(&admitted, 1)
 			}
 		}()
 	}
 	wg.Wait()
-	// After the burst the rate limiter is engaged; further
-	// attempts within the same minute yield ErrRateLimited or
-	// ErrUnauthorized (already-enrolled owner with stale token
-	// is also possible).
-	if _, _, err := s.Login("owner", testPassword); err != ErrRateLimited && err != ErrUnauthorized {
-		t.Fatalf("post-burst attempt must yield rate-limit/unauthorized, got %v", err)
+	// CA-002: the burst's successful logins do not exhaust the
+	// per-source failure budget; the global CPU admission bound is the
+	// channel that still engages. Drive the window to its bound and
+	// pin that further attempts are refused.
+	for i := 0; i < loginAdmissionPerMinute; i++ {
+		_, _, _ = s.Login("owner", testPassword, "")
+	}
+	if _, _, err := s.Login("owner", testPassword, ""); err != ErrRateLimited {
+		t.Fatalf("post-burst attempt past the admission bound must yield ErrRateLimited, got %v", err)
 	}
 	t.Logf("admitted under burst: %d (>=1 owner session always admitted)", admitted)
 }
@@ -434,7 +437,7 @@ func TestTorture_InvalidPasswordLength(t *testing.T) {
 	s, _ := freshService(t)
 	defer s.Close()
 	big := strings.Repeat("p", 600)
-	if _, _, err := s.Login("owner", big); err != ErrUnauthorized {
+	if _, _, err := s.Login("owner", big, ""); err != ErrUnauthorized {
 		t.Fatalf("oversized password must yield ErrUnauthorized, got %v", err)
 	}
 }

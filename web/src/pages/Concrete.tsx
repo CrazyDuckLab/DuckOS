@@ -53,12 +53,7 @@ export function TopologyPage({
   }, [client]);
   if (!overview) {
     return (
-      <V4PageFrame
-        page={page}
-        locale={locale}
-        title={page.name}
-        subtitle={page.question}
-      >
+      <V4PageFrame page={page} locale={locale}>
         <div className="duck-empty">
           <h3>{v4t(locale, "sys.loading")}</h3>
         </div>
@@ -67,12 +62,7 @@ export function TopologyPage({
   }
   if (!overview.ok) {
     return (
-      <V4PageFrame
-        page={page}
-        locale={locale}
-        title={page.name}
-        subtitle={page.question}
-      >
+      <V4PageFrame page={page} locale={locale}>
         <div className="duck-empty">
           <h3>
             {overview.reason === "missing"

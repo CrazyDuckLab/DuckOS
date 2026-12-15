@@ -14,7 +14,7 @@ import type { ReactNode } from "react";
  * Family rules (must remain consistent across the set):
  *  - 24×24 viewBox
  *  - stroke-based, currentColor
- *  - 1.6 stroke width (renders cleanly at 16 px)
+ *  - 1.9 stroke width (renders cleanly at 16 px)
  *  - round line caps, round line joins
  *  - same visual mass: avoid huge filled blocks next to fine outlines
  *  - default fill = "none"; small `<circle r="…" fill="currentColor">`
@@ -185,6 +185,7 @@ export type IconName =
   | "external"
   | "sun"
   | "moon"
+  | "auto"
   | "globe"
   | "info"
   | "monitor";
@@ -295,25 +296,15 @@ const paths: Record<IconName, ReactNode> = {
   ),
   /* Guide — book */
   guide: (
-    <>
-      <path d="M4 5h12a4 4 0 0 1 4 4v10H8a4 4 0 0 1-4-4z" />
-      <path d="M4 5v10a4 4 0 0 0 4 4" />
-    </>
+    <path d="M12 6Q7 2 2 5v15q5-3 10 0 5-3 10 0V5q-5-3-10 1v14M6 9l2 .5m8 0L18 9" />
   ),
   /* Tools — wrench */
   tools: (
-    <>
-      <path d="M14 4a4 4 0 0 1 4 6l-9 9-4-4 9-9z" />
-      <path d="m5 19 4 4" />
-    </>
+    <path d="M21 5a6.3 6.3 0 0 1-7.9 8.5L6 20.6a2.1 2.1 0 0 1-3-3l7.2-7.2A6.4 6.4 0 0 1 19 2.7l-4.1 4.1 2 2Z" />
   ),
   /* Speed — gauge (Speed Lab) */
   speed: (
-    <>
-      <path d="M12 14a2 2 0 1 0 2-2" />
-      <path d="M4 19a14 14 0 0 1 16 0" />
-      <path d="M7 16a9 9 0 0 1 10 0" />
-    </>
+    <path d="M3 19a10 10 0 1 1 18 0H3ZM12 15l5-6M5 13l1 .2M8 8l.6 1M13 7V6" />
   ),
   /* Lab — flask */
   lab: (
@@ -339,13 +330,7 @@ const paths: Record<IconName, ReactNode> = {
     </>
   ),
   /* Updates — download arrow */
-  updates: (
-    <>
-      <path d="M12 4v12" />
-      <path d="m7 9 5-5 5 5" />
-      <path d="M4 20h16" />
-    </>
-  ),
+  updates: <path d="M20 9a8.6 8.6 0 1 0 .4 5M21 4v5h-5m-4 7V8m-3 3 3-3 3 3" />,
   /* Backup — cylinder */
   backup: (
     <>
@@ -387,26 +372,13 @@ const paths: Record<IconName, ReactNode> = {
   // — Network (Layer 2 / Interfaces) —
   /* Ethernet port — used for Interfaces (P007) so it differs from bridges / bonds */
   ethernet: (
-    <>
-      <rect x="3" y="8" width="18" height="8" rx="1.5" />
-      <path d="M7 12h2M11 12h2M15 12h2" />
-    </>
+    <path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-4v3H8v-3H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM7 9v3m3.3-3v3m3.4-3v3M17 9v3" />
   ),
   /* Bridges — two segments joined by a cross-link */
-  bridge: (
-    <>
-      <path d="M3 7v10M21 7v10" />
-      <path d="M3 12h4M9 8v8M15 8v8M17 12h4" />
-    </>
-  ),
+  bridge: <path d="M2 14h20M6 4v16M18 4v16M2 9l4-3q6 10 12 0l4 3" />,
   /* Bonding / LACP — two links chained together */
   lacp: (
-    <>
-      <rect x="3" y="9" width="7" height="6" rx="1.2" />
-      <rect x="14" y="9" width="7" height="6" rx="1.2" />
-      <path d="M10 12h4" />
-      {dot(12, 12, 1.2)}
-    </>
+    <path d="M10 6H7a6 6 0 1 0 0 12h3M14 6h3a6 6 0 0 1 0 12h-3M7 10h10M7 14h10" />
   ),
   /* Loop protection — loop arrows crossed with a shield bar */
   loopShield: (
@@ -479,30 +451,13 @@ const paths: Record<IconName, ReactNode> = {
     </>
   ),
   /* Modem — Mobile / USB WAN */
-  modem: (
-    <>
-      <rect x="6" y="13" width="12" height="7" rx="1.4" />
-      <path d="M9 13v-2M15 13v-2" />
-      {dot(9, 16.5)}
-      {dot(15, 16.5)}
-      <path d="M11 5h2M12 5v6" />
-    </>
-  ),
+  modem: <path d="M5 12h14v8H5ZM9 12V8m6 4V8M9 16h.1m3 0h.1M6 5q6-5 12 0" />,
   /* Multi-WAN — two uplinks converging into one trunk */
   multiwan: (
-    <>
-      {dot(5, 7, 1.6)}
-      {dot(5, 17, 1.6)}
-      {dot(19, 12, 1.6)}
-      <path d="M6 7l12 5M6 17l12-5" />
-    </>
+    <path d="M2 5h6c5 0 4 14 9 14h5m-3-3 3 3-3 3M2 19h6l2-3m4-8 2-3h6m-3-3 3 3-3 3" />
   ),
   /* Path quality — waveform (SD-WAN) */
-  pathQuality: (
-    <>
-      <path d="M3 12h2l2-6 3 12 3-9 2 5 2-2h4" />
-    </>
-  ),
+  pathQuality: <path d="M2 19V5m0 14h20M5 14l4-5 4 3 7-8m-5 0h5v5" />,
   /* DDNS — globe + refresh arrow */
   ddns: (
     <>
@@ -523,12 +478,7 @@ const paths: Record<IconName, ReactNode> = {
 
   // — LAN & Devices —
   /* VLAN — segmented LAN/switch */
-  vlan: (
-    <>
-      <rect x="3" y="9" width="18" height="6" rx="1.5" />
-      <path d="M7 9V6M17 9V6M7 15v3M17 15v3M12 9V6" />
-    </>
-  ),
+  vlan: <path d="M3 4h9l9.6 9.6-8 8L3 11V4Zm5 4h.1M11 13l3 3m0-6 3 3" />,
   /* IPAM — address plan: blocks stacked */
   ipam: (
     <>
@@ -548,21 +498,10 @@ const paths: Record<IconName, ReactNode> = {
     </>
   ),
   /* Wi-Fi — radio waves */
-  wifi: (
-    <>
-      <path d="M5 12a10 10 0 0 1 14 0" />
-      <path d="M8 15a6 6 0 0 1 8 0" />
-      {dot(12, 19, 1.4)}
-    </>
-  ),
+  wifi: <path d="M2 8q10-9 20 0M5.5 12q6.5-6 13 0M9 16q3-3 6 0M12 20h.1" />,
   /* IPv6 — colon-ipv6 marker with prefix */
   ipv6: (
-    <>
-      <rect x="3" y="9" width="18" height="6" rx="1.5" />
-      <path d="M7 12h2M10 12h2M13 12h2" />
-      <path d="M16 12h2" />
-      <path d="M6 7h12M6 17h12" />
-    </>
+    <path d="M12 2 21 7v10l-9 5-9-5V7ZM14 7.5c-5.3 0-7.2 9-2 9a3 3 0 1 0-2.7-4.3" />
   ),
 
   // — Routing —
@@ -584,13 +523,7 @@ const paths: Record<IconName, ReactNode> = {
     </>
   ),
   /* BGP — two peers exchanging routes */
-  bgp: (
-    <>
-      <circle cx="5" cy="12" r="2.2" />
-      <circle cx="19" cy="12" r="2.2" />
-      <path d="M7 12h10M11 9l-3 3 3 3M13 9l3 3-3 3" />
-    </>
-  ),
+  bgp: <path d="M2 6h6v12H2zM16 6h6v12h-6zM8 10h8l-3-3m3 7H8l3 3" />,
   /* OSPF — several nodes forming an area */
   ospf: (
     <>
@@ -662,15 +595,7 @@ const paths: Record<IconName, ReactNode> = {
     </>
   ),
   /* VRF — layered isolated routing tables */
-  vrf: (
-    <>
-      <path d="M3 6h18M3 11h18M3 16h18M3 21h18" />
-      <circle cx="6" cy="6" r="0.7" fill="currentColor" stroke="none" />
-      <circle cx="9" cy="11" r="0.7" fill="currentColor" stroke="none" />
-      <circle cx="14" cy="16" r="0.7" fill="currentColor" stroke="none" />
-      <circle cx="17" cy="21" r="0.7" fill="currentColor" stroke="none" />
-    </>
-  ),
+  vrf: <path d="m2 8 10-5 10 5-10 5ZM2 12.5l10 5 10-5M2 17l10 5 10-5" />,
   /* Redundancy / VRRP — two routers synced */
   redundancy: (
     <>
@@ -761,22 +686,11 @@ const paths: Record<IconName, ReactNode> = {
   // — VPN / Tunnels —
   /* WireGuard — secure tunnel with key */
   wireguard: (
-    <>
-      <path d="M3 14a9 9 0 0 1 18 0" />
-      <path d="M3 14v3M21 14v3" />
-      <circle cx="12" cy="14" r="2" />
-      <path d="M12 14v-3M11 11l1-1 1 1" />
-    </>
+    <path d="M2 19v-6a10 10 0 0 1 20 0v6h-4v-6a6 6 0 1 0-12 0v6H2Zm10-6v2m0 4v2" />
   ),
   /* WireGuard Peers — two peer nodes connected */
   wireguardPeers: (
-    <>
-      <circle cx="5" cy="12" r="2.2" />
-      <circle cx="19" cy="12" r="2.2" />
-      <path d="M7 12h10" />
-      <circle cx="12" cy="12" r="1.4" />
-      <path d="M11 11l1-1 1 1" />
-    </>
+    <path d="M5 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM19 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM1.5 19q0-5 3.5-5t3.5 5m7 0q0-5 3.5-5t3.5 5M10.5 8h3" />
   ),
   /* Xray — directional arrow piercing a barrier */
   xray: (
@@ -819,11 +733,7 @@ const paths: Record<IconName, ReactNode> = {
   ),
   /* DNS — globe with hierarchy */
   dns: (
-    <>
-      <circle cx="12" cy="12" r="9" />
-      <ellipse cx="12" cy="12" rx="4" ry="9" />
-      <path d="M3 12h18" />
-    </>
+    <path d="M2 3h20v7H2ZM2 14h20v7H2ZM6 6.5h.2M6 17.5h.2M11 6.5h7m-7 11h7" />
   ),
   /* Policy DNS — globe + shield */
   policyDns: (
@@ -863,12 +773,7 @@ const paths: Record<IconName, ReactNode> = {
     </>
   ),
   /* Sites — reverse proxy: host + backend */
-  sites: (
-    <>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
-    </>
-  ),
+  sites: <path d="M3 21V5l11-3v19M14 8l7 3v10M1 21h22M7 8h3m-3 4h3m-3 4h3" />,
   /* Certificates — document with seal */
   certificates: (
     <>
@@ -1017,12 +922,7 @@ const paths: Record<IconName, ReactNode> = {
     </>
   ),
   /* Publish — share-out arrow (Easy Publish page) */
-  publish: (
-    <>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M9 12h6M12 9v6" />
-    </>
-  ),
+  publish: <path d="M12 15V2m-5 5 5-5 5 5M5 12H3v9h18v-9h-2" />,
 
   // — UI affordances —
   search: (
@@ -1125,6 +1025,13 @@ const paths: Record<IconName, ReactNode> = {
       <path d="M20 14a8 8 0 1 1-9-10 7 7 0 0 0 9 10z" />
     </>
   ),
+  /* Auto — follow the system appearance */
+  auto: (
+    <>
+      <circle cx="12" cy="12" r="8" />
+      <path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none" />
+    </>
+  ),
   /* Globe — locale */
   globe: (
     <>
@@ -1168,15 +1075,7 @@ const paths: Record<IconName, ReactNode> = {
       <circle cx="18" cy="18" r="2" />
     </>
   ),
-  tree: (
-    <>
-      <path d="M12 4v6M12 14v6M6 10h12M6 20h12" />
-      {dot(6, 10, 1.5)}
-      {dot(18, 10, 1.5)}
-      {dot(6, 20, 1.5)}
-      {dot(18, 20, 1.5)}
-    </>
-  ),
+  tree: <path d="M9 2h6v5H9ZM12 7v5m-7 4v-4h14v4M2 16h6v5H2Zm14 0h6v5h-6Z" />,
   feed: (
     <>
       <circle cx="6" cy="18" r="2" />
@@ -1238,13 +1137,7 @@ const paths: Record<IconName, ReactNode> = {
       <path d="M3 9h18M9 4v16" />
     </>
   ),
-  candidate: (
-    <>
-      <path d="M12 4v12" />
-      <path d="m7 9 5-5 5 5" />
-      <path d="M4 20h16" />
-    </>
-  ),
+  candidate: <path d="M14 3H4v18h15v-7M9 16l1-4 9-9 3 3-9 9Z" />,
   cpu: (
     <>
       <rect x="6" y="6" width="12" height="12" rx="2" />
@@ -1278,28 +1171,12 @@ const paths: Record<IconName, ReactNode> = {
   ),
 };
 
-/* Legacy aliases — keep the old registry names mapping to the new icons
- * so any caller that still references the previous name resolves correctly.
- * New callers should use the canonical name. */
-const sectionAliases: Partial<Record<IconName, IconName>> = {
-  monitor: "monitor",
-  lan: "vlan",
-  candidate: "updates",
-  policy: "policyRouting",
-  activity: "oam",
-  tree: "dhcpScopes",
-  capture: "mirroring",
-  power: "ups",
-  cpu: "hardware",
-};
-
+// Use a dedicated glyph when it exists. Legacy aliases used to hide
+// distinct drawings for candidate changes, topology and packet capture.
 function resolve(name: string): IconName {
-  const base = (name as IconName) in paths ? (name as IconName) : "network";
-  if (!((base as IconName) in paths)) {
-    const aliased = sectionAliases[base];
-    if (aliased) return aliased as IconName;
-  }
-  return (sectionAliases[base] ?? base) as IconName;
+  return Object.prototype.hasOwnProperty.call(paths, name)
+    ? (name as IconName)
+    : "network";
 }
 
 export function Icon({
@@ -1321,7 +1198,7 @@ export function Icon({
       height={size}
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.6"
+      strokeWidth="1.9"
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -1330,8 +1207,29 @@ export function Icon({
   );
 }
 
-// Re-export the themed mark from src/brand/.
-export { DuckMark, DuckWordmark } from "./brand/DuckMark";
+/** DuckOS "Прищур". Keep both paths aligned with the standalone favicon. */
+export function BrandMark({ size = 28 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 32 32"
+      fill="none"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M12.8 13.1C11 8.3 14.5 3.4 20 3.6c3.4 0 5.3 2.4 6 5.8l4.3 1.4-5.3 3.6c5.4 8.7-3.4 14.3-11 13.4C6.5 27 3 21.3 1.8 12.5c4.9 3.8 11.6 6.5 18.3 4.1-1.6 4.7-5.5 6.6-10.4 5.5"
+        stroke="currentColor"
+        fill="none"
+        strokeWidth="2.75"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
+      <path d="M17.5 8.2 23 9.5q-4 4.6-5.5-1.3" fill="currentColor" />
+    </svg>
+  );
+}
 
 /* Dev-only: serialize each icon's SVG markup to a JSON object keyed
  * by IconName. Consumed by `vite.config.ts`'s dev middleware during
@@ -1350,7 +1248,7 @@ export const __iconPathsForCapture: Record<IconName, string> =
           height="24"
           fill="none"
           stroke="currentColor"
-          strokeWidth="1.6"
+          strokeWidth="1.9"
           strokeLinecap="round"
           strokeLinejoin="round"
         >

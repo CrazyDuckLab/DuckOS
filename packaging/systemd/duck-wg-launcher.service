@@ -15,7 +15,7 @@ Documentation=file:/opt/duckos/current/BUILD-INFO.json
 # Conflicts= (B-005) keeps the launcher in step with the
 # FRR launcher's belt-and-braces policy: a competing
 # WG runtime cannot start against an enabled launcher.
-After=syslog.target network-online.target
+After=syslog.target
 After=duck-network-recover.service
 After=duck-agent.service
 Wants=duck-agent.service

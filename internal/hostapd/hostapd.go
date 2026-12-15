@@ -39,6 +39,7 @@ type Security string
 const (
 	SecWPA2Personal   Security = "wpa2-personal"
 	SecWPA3Personal   Security = "wpa3-personal"
+	SecWPA2WPA3Mixed  Security = "wpa2-wpa3"
 	SecWPA2Enterprise Security = "wpa2-enterprise"
 	SecWPA3Enterprise Security = "wpa3-enterprise"
 	SecOpen           Security = "open"
@@ -47,8 +48,18 @@ const (
 // Valid reports whether s is known.
 func (s Security) Valid() bool {
 	switch s {
-	case SecWPA2Personal, SecWPA3Personal, SecWPA2Enterprise,
-		SecWPA3Enterprise, SecOpen:
+	case SecWPA2Personal, SecWPA3Personal, SecWPA2WPA3Mixed,
+		SecWPA2Enterprise, SecWPA3Enterprise, SecOpen:
+		return true
+	}
+	return false
+}
+
+// Personal reports whether the mode authenticates with a local
+// passphrase instead of a RADIUS exchange.
+func (s Security) Personal() bool {
+	switch s {
+	case SecWPA2Personal, SecWPA3Personal, SecWPA2WPA3Mixed:
 		return true
 	}
 	return false
@@ -94,8 +105,14 @@ func (b BSS) Valid() error {
 	if !ifnamePattern.MatchString(b.Interface) {
 		return errors.New("hostapd: interface is not canonical")
 	}
-	if b.SSID == "" {
+	if b.SSID == "" || len(b.SSID) > 32 || strings.ContainsAny(b.SSID, "\r\n\x00") {
 		return errors.New("hostapd: ssid is required")
+	}
+	if b.Driver != "nl80211" && b.Driver != "none" {
+		return errors.New("hostapd: driver is unsupported")
+	}
+	if b.Bridge != "" && !ifnamePattern.MatchString(b.Bridge) {
+		return errors.New("hostapd: bridge is invalid")
 	}
 	if !b.Band.Valid() {
 		return errors.New("hostapd: band is unknown")
@@ -106,8 +123,8 @@ func (b BSS) Valid() error {
 	if !b.Security.Valid() {
 		return errors.New("hostapd: security is unknown")
 	}
-	if (b.Security == SecWPA2Personal || b.Security == SecWPA3Personal) && len(b.Passphrase) < 8 {
-		return errors.New("hostapd: passphrase too short (>=8)")
+	if b.Security.Personal() && (len(b.Passphrase) < 8 || len(b.Passphrase) > 63 || strings.ContainsAny(b.Passphrase, "\r\n\x00|")) {
+		return errors.New("hostapd: passphrase length out of range (8..63)")
 	}
 	if (b.Security == SecWPA2Enterprise || b.Security == SecWPA3Enterprise) && (b.AuthServer == "" || b.AuthPort == 0) {
 		return errors.New("hostapd: enterprise security requires authServer + authPort")
@@ -153,7 +170,7 @@ func Render(c Config) (string, error) {
 	bsses := append([]BSS(nil), c.BSSes...)
 	sort.Slice(bsses, func(i, k int) bool { return bsses[i].Name < bsses[k].Name })
 	first := true
-	for i, b := range bsses {
+	for _, b := range bsses {
 		if first {
 			fmt.Fprintf(&sb, "interface=%s\n", b.Interface)
 			fmt.Fprintf(&sb, "driver=%s\n", b.Driver)
@@ -186,6 +203,14 @@ func Render(c Config) (string, error) {
 			sb.WriteString("wpa_key_mgmt=SAE\n")
 			sb.WriteString("wpa_pairwise=CCMP\n")
 			fmt.Fprintf(&sb, "sae_password=%s\n", b.Passphrase)
+		case SecWPA2WPA3Mixed:
+			// Transitional mode: both key management suites are
+			// advertised and hostapd accepts both credential forms.
+			sb.WriteString("wpa=2\n")
+			sb.WriteString("wpa_key_mgmt=WPA-PSK SAE\n")
+			sb.WriteString("wpa_pairwise=CCMP\n")
+			fmt.Fprintf(&sb, "wpa_passphrase=%s\n", b.Passphrase)
+			fmt.Fprintf(&sb, "sae_password=%s\n", b.Passphrase)
 		case SecWPA2Enterprise:
 			sb.WriteString("wpa=2\n")
 			sb.WriteString("wpa_key_mgmt=WPA-EAP\n")
@@ -207,12 +232,7 @@ func Render(c Config) (string, error) {
 		if b.Bridge != "" {
 			fmt.Fprintf(&sb, "bridge=%s\n", b.Bridge)
 		}
-		// '!' is the hostapd BSS separator. hostapd 2.10 rejects
-		// a trailing '!' after the last BSS block ("invalid line '!'"),
-		// so emit it only between blocks, never after the final one.
-		if i+1 < len(bsses) {
-			sb.WriteString("!\n")
-		}
+
 	}
 	return sb.String(), nil
 }

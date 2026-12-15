@@ -57,8 +57,32 @@ type Service struct {
 	dummy    passwordHash
 	attempts int
 	window   time.Time
+	// CA-002: failed-authentication budgets are tracked per trusted
+	// source, separate from the global CPU admission counter. The map
+	// is bounded (maxLoginTrackedSources, stale entries evicted).
+	failures map[string]*failureBudget
 	now      func() time.Time
 	closed   bool
+}
+
+// loginAdmissionPerMinute is the global CPU admission bound: every
+// login attempt (successful or not) costs a password-hash evaluation,
+// and the total per minute stays bounded. The bound is deliberately
+// generous — it caps cost, it does not punish normal multi-operator
+// flows.
+const loginAdmissionPerMinute = 60
+
+// loginFailuresPerMinute is the per-source failed-authentication
+// budget: only failures consume it, a success clears it, and hitting
+// it rate-limits that source until the minute window rolls over.
+const loginFailuresPerMinute = 10
+
+// maxLoginTrackedSources bounds the failure-budget map.
+const maxLoginTrackedSources = 1024
+
+type failureBudget struct {
+	count  int
+	window time.Time
 }
 
 func Open(path string) (*Service, error) {
@@ -147,22 +171,46 @@ func (s *Service) Enroll(username, password string) (User, error) {
 	return u, nil
 }
 
-func (s *Service) Login(username, password string) (string, Session, error) {
+// Login authenticates an operator. source is the trusted limiting key
+// — the direct TCP peer host the API derived from RemoteAddr; spoofable
+// forwarding headers are never consulted (CA-002). An empty source
+// (direct in-process callers) shares one bucket.
+func (s *Service) Login(username, password, source string) (string, Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return "", Session{}, ErrUnauthorized
 	}
 	now := s.now()
+	// Global CPU admission: bounded cost for every attempt.
 	if s.window.IsZero() || now.Sub(s.window) >= time.Minute {
 		s.window = now
 		s.attempts = 0
 	}
-	if s.attempts >= 10 {
+	if s.attempts >= loginAdmissionPerMinute {
 		return "", Session{}, ErrRateLimited
 	}
 	s.attempts++
+	// Per-source failure budget: only failures consume it; a success
+	// clears it. An authenticated operator never locks other operators
+	// out through the failure channel, and one hostile source cannot
+	// exhaust another source's budget.
+	if s.failures == nil {
+		s.failures = map[string]*failureBudget{}
+	}
+	budget := s.failures[source]
+	if budget == nil || now.Sub(budget.window) >= time.Minute {
+		budget = &failureBudget{window: now}
+		s.failures[source] = budget
+		if len(s.failures) > maxLoginTrackedSources {
+			s.evictFailureBudgets(now)
+		}
+	}
+	if budget.count >= loginFailuresPerMinute {
+		return "", Session{}, ErrRateLimited
+	}
 	if len(username) > 48 || len(password) > 512 {
+		budget.count++
 		return "", Session{}, ErrUnauthorized
 	}
 	hash := s.dummy
@@ -174,10 +222,16 @@ func (s *Service) Login(username, password string) (string, Session, error) {
 			break
 		}
 	}
+	// The dummy-hash verify keeps the timing and the error identical
+	// for unknown users and wrong passwords: no username enumeration.
 	valid := verifyPassword(hash, password)
 	if !valid || user.ID == "" || user.Disabled {
+		budget.count++
 		return "", Session{}, ErrUnauthorized
 	}
+	// Success: the source's failure budget clears — verified identity
+	// is not an attacker.
+	delete(s.failures, source)
 	s.prune(now)
 	if len(s.sessions) >= 64 {
 		return "", Session{}, ErrRateLimited
@@ -190,6 +244,32 @@ func (s *Service) Login(username, password string) (string, Session, error) {
 	session := Session{ID: id, User: user, CreatedAt: now, ExpiresAt: now.Add(8 * time.Hour), LastSeen: now}
 	s.sessions[sha256.Sum256([]byte(token))] = session
 	return token, session, nil
+}
+
+// evictFailureBudgets bounds the per-source failure map: stale minute
+// windows are dropped first; if the map still exceeds the cap (many
+// simultaneously active sources behind one NAT, for example), the
+// oldest active window is dropped. Eviction never rewards an attacker:
+// sources are the trusted TCP peers, not client-controlled strings.
+func (s *Service) evictFailureBudgets(now time.Time) {
+	for k, b := range s.failures {
+		if now.Sub(b.window) >= time.Minute {
+			delete(s.failures, k)
+		}
+	}
+	for len(s.failures) > maxLoginTrackedSources {
+		oldestKey := ""
+		var oldest time.Time
+		for k, b := range s.failures {
+			if oldestKey == "" || b.window.Before(oldest) {
+				oldestKey, oldest = k, b.window
+			}
+		}
+		if oldestKey == "" {
+			return
+		}
+		delete(s.failures, oldestKey)
+	}
 }
 
 func (s *Service) Authorize(token string, permission Permission) (User, error) {

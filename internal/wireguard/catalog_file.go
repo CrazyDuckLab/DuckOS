@@ -22,21 +22,40 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/CrazyDuckLab/DuckOS/internal/persist"
+	"github.com/CrazyDuckLab/DuckOS/internal/privatefile"
 )
 
 // FileCatalog is the on-disk Server/Peer catalog. It is safe
 // for concurrent use; reads and writes are serialised under
 // a single mutex plus the per-write file+directory fsync.
 type FileCatalog struct {
-	dir   string
-	path  string
-	mu    sync.Mutex
-	state fileState
+	dir  string
+	path string
+	mu   sync.Mutex
+	// uncertain latches an unconfirmable commit: the rename applied, so
+	// disk and memory may disagree, and further blind mutations are
+	// refused until Reconcile proves the durable document reads back.
+	uncertain error
+	state     fileState
 }
 
 type fileState struct {
 	Servers []Server `json:"servers"`
 	Peers   []Peer   `json:"peers"`
+}
+
+// clone builds an independent next-state copy: mutation methods stage
+// their changes there and only a successful durable commit publishes
+// it to the in-memory state, so an uncertain commit can never leave
+// memory claiming a write the disk may not have.
+func (s fileState) clone() fileState {
+	servers := make([]Server, len(s.Servers))
+	copy(servers, s.Servers)
+	peers := make([]Peer, len(s.Peers))
+	copy(peers, s.Peers)
+	return fileState{Servers: servers, Peers: peers}
 }
 
 // OpenFileCatalog prepares the durable catalog rooted at dir.
@@ -103,26 +122,50 @@ func (c *FileCatalog) reload() error {
 	return nil
 }
 
-// commit serialises the current state to the catalog file
-// with a tmp+rename + parent-dir fsync, so a crash mid-write
-// can never corrupt the durable file.
+// catalogWrite is the durable-write seam (injectable I/O faults for
+// the unit regressions; production always uses privatefile.Write).
+var catalogWrite = privatefile.Write
+
+// commit serialises the current state to the catalog file through the
+// canonical privatefile contract: tmp + fsync + atomic rename, with an
+// unconfirmable parent-directory sync surfaced as persist.ErrUncertain
+// instead of a silent success (UR-005). An uncertain commit leaves the
+// in-memory state untouched and latches the catalog: further mutations
+// are refused until Reconcile proves the durable document reads back.
 func (c *FileCatalog) commit(state fileState) error {
+	if c.uncertain != nil {
+		return fmt.Errorf("wireguard catalog: previous durable outcome is uncertain; reconcile before further mutations: %w", c.uncertain)
+	}
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return fmt.Errorf("wireguard catalog: encode: %w", err)
 	}
-	tmp := c.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return fmt.Errorf("wireguard catalog: tmp write: %w", err)
-	}
-	if err := os.Rename(tmp, c.path); err != nil {
-		return fmt.Errorf("wireguard catalog: rename: %w", err)
-	}
-	if dir, err := os.Open(c.dir); err == nil {
-		_ = dir.Sync()
-		_ = dir.Close()
+	if err := catalogWrite(c.path, data, 64<<10); err != nil {
+		if errors.Is(err, persist.ErrUncertain) {
+			c.uncertain = err
+		}
+		return err
 	}
 	c.state = state
+	return nil
+}
+
+// Uncertain reports the latched commit uncertainty, if any.
+func (c *FileCatalog) Uncertain() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.uncertain
+}
+
+// Reconcile proves the durable catalog reads back and clears the
+// uncertainty latch.
+func (c *FileCatalog) Reconcile() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.reload(); err != nil {
+		return fmt.Errorf("wireguard catalog: reconcile failed: %w", err)
+	}
+	c.uncertain = nil
 	return nil
 }
 
@@ -139,34 +182,36 @@ func (c *FileCatalog) UpsertServer(_ context.Context, server Server) error {
 	server.UpdatedAt = time.Now().UTC()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	peers := make([]Peer, 0, len(c.state.Peers)+len(server.Peers))
-	for _, peer := range c.state.Peers {
+	next := c.state.clone()
+	peers := make([]Peer, 0, len(next.Peers)+len(server.Peers))
+	for _, peer := range next.Peers {
 		if peer.ServerID != server.ID {
 			peers = append(peers, peer)
 		}
 	}
-	c.state.Peers = append(peers, server.Peers...)
+	next.Peers = append(peers, server.Peers...)
 	server.Peers = nil
 	found := false
-	for i, existing := range c.state.Servers {
+	for i, existing := range next.Servers {
 		if existing.ID == server.ID {
-			c.state.Servers[i] = server
+			next.Servers[i] = server
 			found = true
 			break
 		}
 	}
 	if !found {
-		c.state.Servers = append(c.state.Servers, server)
+		next.Servers = append(next.Servers, server)
 	}
-	return c.commit(c.state)
+	return c.commit(next)
 }
 
 func (c *FileCatalog) RemoveServer(_ context.Context, id string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	filtered := c.state.Servers[:0]
+	next := c.state.clone()
+	filtered := make([]Server, 0, len(next.Servers))
 	removed := false
-	for _, existing := range c.state.Servers {
+	for _, existing := range next.Servers {
 		if existing.ID == id {
 			removed = true
 			continue
@@ -174,20 +219,20 @@ func (c *FileCatalog) RemoveServer(_ context.Context, id string) error {
 		filtered = append(filtered, existing)
 	}
 	if !removed {
-		return errors.New("server not found")
+		return ErrServerNotFound
 	}
-	c.state.Servers = filtered
+	next.Servers = filtered
 	// Cascade remove peers that reference the deleted
 	// server; a peer without a parent is a catalog
 	// invariant violation.
-	pruned := c.state.Peers[:0]
-	for _, p := range c.state.Peers {
+	pruned := make([]Peer, 0, len(next.Peers))
+	for _, p := range next.Peers {
 		if p.ServerID != id {
 			pruned = append(pruned, p)
 		}
 	}
-	c.state.Peers = pruned
-	return c.commit(c.state)
+	next.Peers = pruned
+	return c.commit(next)
 }
 
 func (c *FileCatalog) UpsertPeer(_ context.Context, peer Peer) error {
@@ -200,26 +245,28 @@ func (c *FileCatalog) UpsertPeer(_ context.Context, peer Peer) error {
 	peer.UpdatedAt = time.Now().UTC()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	next := c.state.clone()
 	found := false
-	for i, existing := range c.state.Peers {
+	for i, existing := range next.Peers {
 		if existing.ID == peer.ID {
-			c.state.Peers[i] = peer
+			next.Peers[i] = peer
 			found = true
 			break
 		}
 	}
 	if !found {
-		c.state.Peers = append(c.state.Peers, peer)
+		next.Peers = append(next.Peers, peer)
 	}
-	return c.commit(c.state)
+	return c.commit(next)
 }
 
 func (c *FileCatalog) RemovePeer(_ context.Context, id string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	filtered := c.state.Peers[:0]
+	next := c.state.clone()
+	filtered := make([]Peer, 0, len(next.Peers))
 	removed := false
-	for _, existing := range c.state.Peers {
+	for _, existing := range next.Peers {
 		if existing.ID == id {
 			removed = true
 			continue
@@ -227,10 +274,10 @@ func (c *FileCatalog) RemovePeer(_ context.Context, id string) error {
 		filtered = append(filtered, existing)
 	}
 	if !removed {
-		return errors.New("peer not found")
+		return ErrPeerNotFound
 	}
-	c.state.Peers = filtered
-	return c.commit(c.state)
+	next.Peers = filtered
+	return c.commit(next)
 }
 
 func (c *FileCatalog) Server(_ context.Context, id string) (Server, error) {
@@ -241,7 +288,7 @@ func (c *FileCatalog) Server(_ context.Context, id string) (Server, error) {
 			return existing, nil
 		}
 	}
-	return Server{}, errors.New("server not found")
+	return Server{}, ErrServerNotFound
 }
 
 func (c *FileCatalog) Peer(_ context.Context, id string) (Peer, error) {
@@ -252,7 +299,7 @@ func (c *FileCatalog) Peer(_ context.Context, id string) (Peer, error) {
 			return existing, nil
 		}
 	}
-	return Peer{}, errors.New("peer not found")
+	return Peer{}, ErrPeerNotFound
 }
 
 // ListServers / ListPeers return deterministic orderings

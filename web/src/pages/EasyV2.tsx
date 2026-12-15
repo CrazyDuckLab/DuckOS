@@ -15,7 +15,7 @@
  * because those concepts are not exposed by the public API today.
  * Destructive actions always redirect to Full mode.
  */
-import { useContext, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   type APIClient,
   type FetchResult,
@@ -23,38 +23,13 @@ import {
 } from "../api/client";
 import type { Overview } from "../../../shared/api/types";
 import type { WireguardServerView, XrayServerView } from "../api/types";
-import { type Messages, type Locale, detectLocale } from "../i18n/messages";
+import { type Messages, type Locale } from "../i18n/messages";
 import type { PageMeta } from "../pages/registry";
-import { PrefsContext } from "../state/store";
+import { useLocale } from "../i18n/useLocale";
 import { v4t } from "../i18n/v4-strings";
 import { Icon } from "../icons";
 import { EmptyState } from "./EmptyState";
 import { deriveHealth } from "../state/health";
-
-function useLocale(): Locale {
-  // Prefer the data-locale attribute on the document or shell — it is
-  // set by AppShell whenever the locale changes, including after
-  // localStorage hydration, so it always reflects the user's pick.
-  if (typeof document !== "undefined") {
-    const html = document.documentElement.getAttribute("data-locale");
-    if (html === "ru" || html === "de" || html === "es" || html === "en")
-      return html;
-    const shell = document
-      .querySelector(".duck-shell")
-      ?.getAttribute("data-locale");
-    if (shell === "ru" || shell === "de" || shell === "es" || shell === "en")
-      return shell;
-  }
-  // Then the prefs context (covers components rendered before the
-  // AppShell writes data-locale on first mount).
-  try {
-    const ctx = useContext(PrefsContext);
-    if (ctx?.state?.locale) return ctx.state.locale;
-  } catch {
-    /* outside a Provider — fall through */
-  }
-  return detectLocale();
-}
 
 function useOverview(client: APIClient) {
   const [data, setData] = useState<FetchResult<Overview> | null>(null);
@@ -175,7 +150,10 @@ export function EasyHomePage({
           <Icon name={headlineIcon} size={28} />
         </div>
         <div>
-          <h2>{headlineLabel}</h2>
+          {/* h1: every registry page must own a page heading — the
+              traversal h1 contract (route-titles parity) had an empty
+              h1 here because the headline was an h2. */}
+          <h1 className="easy-headline-title">{headlineLabel}</h1>
           <p className="h-sub">{v4t(locale, "easyHome.subtitle")}</p>
         </div>
         <div className="h-actions">
@@ -208,7 +186,7 @@ export function EasyHomePage({
           icon="internet"
           title={v4t(locale, "easyHome.internetCard")}
           body={v4t(locale, "easyHome.internetSub")}
-          meta={`${upCount} of ${totalCount} up · ${dnsCount} DNS`}
+          meta={`${v4t(locale, "easy.up")} ${upCount}/${totalCount} · DNS ${dnsCount}`}
           state={internetTileState}
           stateLabel={internetStateLabel}
           primaryLabel={v4t(locale, "easyHome.internetConfigure")}
@@ -228,7 +206,7 @@ export function EasyHomePage({
           icon="devices"
           title={v4t(locale, "easyHome.devicesCard")}
           body={v4t(locale, "easyHome.devicesSub")}
-          meta={`${realInterfaces.length} interfaces · ${realInterfaces.filter((i) => i.addresses.length > 0).length} with addresses`}
+          meta={`${v4t(locale, "sys.cardInterfaces")} ${realInterfaces.length} · ${v4t(locale, "easy.withAddr")} ${realInterfaces.filter((i) => i.addresses.length > 0).length}`}
           state="muted"
           stateLabel={v4t(locale, "easyHome.details")}
           primaryLabel={v4t(locale, "easyHome.devicesOpen")}
@@ -363,14 +341,19 @@ export function EasyInternetPage({
 }) {
   const locale = useLocale();
   const overview = useOverview(client);
+  // Honest tri-state: a null result is a fetch still in flight (or
+  // failed without a verdict) — never "empty". The "No uplinks" empty
+  // state is reserved for a resolved observation that shows no WAN
+  // interfaces (loading ≠ empty, P095).
+  const overviewLoading = overview === null;
   const ov = overview?.ok ? overview.data : null;
-  const interfaces = (ov?.interfaces ?? []).filter((i) =>
-    i.name?.startsWith("wan"),
-  );
-  const defaultRoute = (ov?.routes ?? []).find(
-    (r) => r.destination === "default",
+  const defaultRoute = (ov?.routes ?? []).find((r) =>
+    ["default", "0.0.0.0/0", "::/0"].includes(r.destination),
   );
   const gateway = defaultRoute?.gateway ?? "";
+  const interfaces = (ov?.interfaces ?? []).filter(
+    (i) => i.name?.startsWith("wan") || i.name === defaultRoute?.device,
+  );
   const dns = ov?.dns?.nameservers ?? [];
 
   return (
@@ -379,7 +362,7 @@ export function EasyInternetPage({
       <p className="v4-page-subtitle">{v4t(locale, "easyHome.internetSub")}</p>
       <div className="v4-page-meta">
         <span className="v4-pill" data-kind="muted">
-          live
+          {ov ? v4t(locale, "easy.uplinks") : "—"}
         </span>
         <span>
           {v4t(locale, "sys.cardInterfaces")} {interfaces.length}
@@ -392,7 +375,7 @@ export function EasyInternetPage({
             <span className="v4-card-icon">
               <Icon name="router" size={18} />
             </span>
-            <h3>Gateway</h3>
+            <h3>{v4t(locale, "easy.gateway")}</h3>
           </div>
           <div
             className="v4-mono"
@@ -407,7 +390,7 @@ export function EasyInternetPage({
               color: "var(--text-muted)",
             }}
           >
-            default route via {interfaces[0]?.name ?? "—"}
+            {v4t(locale, "easy.defaultVia")} {defaultRoute?.device || "—"}
           </div>
         </article>
         <article className="v4-card">
@@ -432,39 +415,61 @@ export function EasyInternetPage({
         </article>
       </div>
 
-      <h2 className="v4-section-title">Uplinks</h2>
-      {interfaces.length === 0 ? (
+      <h2 className="v4-section-title">{v4t(locale, "easy.uplinks")}</h2>
+      {overviewLoading ? (
         <EmptyState
           icon="internet"
-          title="No uplinks"
-          body="No WAN interfaces are visible. Check that an external interface is administratively up."
-          action="Configure in Full mode"
+          title={v4t(locale, "easy.readNet")}
+          body={v4t(locale, "easy.readInfo")}
+        />
+      ) : !overview?.ok ? (
+        <EmptyState
+          icon="internet"
+          title={v4t(locale, "easy.noRouter")}
+          body={v4t(locale, "easy.unread")}
+          action={v4t(locale, "easy.full")}
+          onAction={() => navigate("/wan/connections")}
+        />
+      ) : interfaces.length === 0 ? (
+        <EmptyState
+          icon="internet"
+          title={v4t(locale, "easy.noWan")}
+          body={v4t(locale, "easy.wanInfo")}
+          action={v4t(locale, "easy.full")}
           onAction={() => navigate("/wan/connections")}
         />
       ) : (
         <table className="v4-table">
           <thead>
             <tr>
-              <th>Interface</th>
-              <th>Address</th>
-              <th>State</th>
-              <th>Gateway</th>
+              <th>{v4t(locale, "easy.interface")}</th>
+              <th>{v4t(locale, "easy.address")}</th>
+              <th>{v4t(locale, "easy.state")}</th>
             </tr>
           </thead>
           <tbody>
             {interfaces.map((i) => (
               <tr key={i.name}>
                 <td style={{ fontWeight: 500 }}>{i.name}</td>
-                <td className="v4-mono">{i.addresses[0]?.address ?? "—"}</td>
+                <td className="v4-mono">
+                  {i.addresses.length
+                    ? i.addresses
+                        .map((a) => `${a.address}/${a.prefixLength}`)
+                        .join(", ")
+                    : "—"}
+                </td>
                 <td>
                   <span
                     className="v4-status-pill"
                     data-tone={i.state === "up" ? "good" : "bad"}
                   >
-                    {i.state}
+                    {i.state === "up"
+                      ? v4t(locale, "easy.up")
+                      : i.state === "down"
+                        ? v4t(locale, "easy.down")
+                        : i.state}
                   </span>
                 </td>
-                <td className="v4-mono">{gateway || "—"}</td>
               </tr>
             ))}
           </tbody>
@@ -487,29 +492,46 @@ export function EasyNetworksPage({
 }) {
   const locale = useLocale();
   const overview = useOverview(client);
+  // Loading ≠ empty (P096): a fetch still in flight or failed without a
+  // verdict is never rendered as "no networks".
+  const overviewLoading = overview === null;
   const ov = overview?.ok ? overview.data : null;
   const lanIfaces = (ov?.interfaces ?? []).filter(
     (i) => i.name?.startsWith("lan") || i.name?.startsWith("wlan"),
   );
   return (
     <div className="v4-page">
-      <h1 className="v4-page-title">Networks</h1>
+      <h1 className="v4-page-title">{v4t(locale, "easy.networks")}</h1>
       <p className="v4-page-subtitle">{v4t(locale, "easyHome.wifiSub")}</p>
-      {lanIfaces.length === 0 ? (
+      {overviewLoading ? (
         <EmptyState
           icon="wifi"
-          title="Wi-Fi status unavailable"
-          body="Wi-Fi details for this device are not currently visible. Advanced settings will open Full mode."
-          action="Configure in Full mode"
+          title={v4t(locale, "easy.readNet")}
+          body={v4t(locale, "easy.readInfo")}
+        />
+      ) : !overview?.ok ? (
+        <EmptyState
+          icon="wifi"
+          title={v4t(locale, "easy.noRouter")}
+          body={v4t(locale, "easy.unread")}
+          action={v4t(locale, "easy.full")}
+          onAction={() => navigate("/lan/wifi")}
+        />
+      ) : lanIfaces.length === 0 ? (
+        <EmptyState
+          icon="wifi"
+          title={v4t(locale, "easy.wifiMissing")}
+          body={v4t(locale, "easy.wifiInfo")}
+          action={v4t(locale, "easy.full")}
           onAction={() => navigate("/lan/wifi")}
         />
       ) : (
         <table className="v4-table">
           <thead>
             <tr>
-              <th>Interface</th>
-              <th>Address</th>
-              <th>State</th>
+              <th>{v4t(locale, "easy.interface")}</th>
+              <th>{v4t(locale, "easy.address")}</th>
+              <th>{v4t(locale, "easy.state")}</th>
             </tr>
           </thead>
           <tbody>
@@ -522,7 +544,11 @@ export function EasyNetworksPage({
                     className="v4-status-pill"
                     data-tone={i.state === "up" ? "good" : "bad"}
                   >
-                    {i.state}
+                    {i.state === "up"
+                      ? v4t(locale, "easy.up")
+                      : i.state === "down"
+                        ? v4t(locale, "easy.down")
+                        : i.state}
                   </span>
                 </td>
               </tr>
@@ -558,19 +584,21 @@ export function EasyDevicesPage({
       <p className="v4-page-subtitle">{v4t(locale, "easyHome.devicesSub")}</p>
       <div className="v4-page-meta">
         <span className="v4-pill" data-kind="muted">
-          {realInterfaces.length} interfaces
+          {locale === "en"
+            ? `${realInterfaces.length} interfaces`
+            : `${v4t(locale, "sys.cardInterfaces")} ${realInterfaces.length}`}
         </span>
         <span>
-          {realInterfaces.filter((i) => i.addresses.length > 0).length} with
-          addresses
+          {v4t(locale, "easy.withAddr")}{" "}
+          {realInterfaces.filter((i) => i.addresses.length > 0).length}
         </span>
       </div>
       <table className="v4-table">
         <thead>
           <tr>
-            <th>Interface</th>
-            <th>Address</th>
-            <th>State</th>
+            <th>{v4t(locale, "easy.interface")}</th>
+            <th>{v4t(locale, "easy.address")}</th>
+            <th>{v4t(locale, "easy.state")}</th>
           </tr>
         </thead>
         <tbody>
@@ -583,7 +611,11 @@ export function EasyDevicesPage({
                   className="v4-status-pill"
                   data-tone={i.state === "up" ? "good" : "bad"}
                 >
-                  {i.state}
+                  {i.state === "up"
+                    ? v4t(locale, "easy.up")
+                    : i.state === "down"
+                      ? v4t(locale, "easy.down")
+                      : i.state}
                 </span>
               </td>
             </tr>
@@ -596,8 +628,26 @@ export function EasyDevicesPage({
 
 /* — Easy Publish — */
 
+// The installed catalogs contain native rows (id/name), while projection
+// endpoints can supply ref.id/displayName. Keep only the display fields.
+// A failed or malformed read must not be shown as an empty catalog.
+function publishRows(result: FetchResult<unknown> | null) {
+  if (!result?.ok || !Array.isArray(result.data)) return null;
+  const rows: { id: string; name: string }[] = [];
+  for (const entry of result.data) {
+    if (!entry || typeof entry !== "object") return null;
+    const id = entry.id ?? entry.ref?.id;
+    const name = entry.name || entry.displayName || entry.interface;
+    if (typeof id !== "string" || !id || typeof name !== "string" || !name)
+      return null;
+    rows.push({ id, name });
+  }
+  return rows;
+}
+
 export function EasyPublishPage({
   client,
+  navigate,
 }: {
   page: PageMeta;
   bundle: Messages;
@@ -608,106 +658,73 @@ export function EasyPublishPage({
   const [wg, setWg] = useState<FetchResult<WireguardServerView[]> | null>(null);
   const [xray, setXray] = useState<FetchResult<XrayServerView[]> | null>(null);
   useEffect(() => {
-    client.fetchWireguardServers({}).then(setWg);
-    client.fetchXrayServers({}).then(setXray);
+    const ctl = new AbortController();
+    client.fetchWireguardServers({ signal: ctl.signal }).then((r) => {
+      if (!ctl.signal.aborted) setWg(r);
+    });
+    client.fetchXrayServers({ signal: ctl.signal }).then((r) => {
+      if (!ctl.signal.aborted) setXray(r);
+    });
+    return () => ctl.abort();
   }, [client]);
+  const cards = [
+    {
+      title: "WireGuard",
+      icon: "vpn",
+      path: "/tunnels/wireguard",
+      kind: "vpn",
+      result: wg,
+    },
+    {
+      title: "Xray",
+      icon: "tunnel",
+      path: "/tunnels/xray",
+      kind: "xray",
+      result: xray,
+    },
+  ] as const;
   return (
     <div className="v4-page">
-      <h1 className="v4-page-title">Publish</h1>
-      <p className="v4-page-subtitle">
-        Tell this device which services are reachable from outside.
-      </p>
-      <div className="v4-page-meta">
-        <span className="v4-pill" data-kind="muted">
-          {wg?.ok ? wg.data.length : 0} VPN servers
-        </span>
-      </div>
+      <h1 className="v4-page-title">{v4t(locale, "easy.publish")}</h1>
+      <p className="v4-page-subtitle">{v4t(locale, "easy.publishSub")}</p>
       <div className="v4-grid-2">
-        <article className="v4-card">
-          <div className="v4-card-head">
-            <span className="v4-card-icon">
-              <Icon name="vpn" size={18} />
-            </span>
-            <h3>VPN</h3>
-          </div>
-          {(wg?.ok ? wg.data : []).length === 0 ? (
-            <EmptyState
-              icon="vpn"
-              title={v4t(locale, "empty.vpn.title")}
-              body={v4t(locale, "empty.vpn.body")}
-              action={
-                v4t(locale, "empty.vpn.body") ? "Configure VPN" : "Configure"
-              }
-              onAction={() => {
-                window.location.hash = "#/tunnels/wireguard";
-              }}
-            />
-          ) : (
-            <ul style={{ margin: 0, padding: 0, listStyle: "none" }}>
-              {wg?.ok &&
-                wg.data.map((s) => (
-                  <li
-                    key={s.ref.id}
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      padding: "6px 0",
-                      borderBottom: "1px solid var(--line-soft)",
-                    }}
-                  >
-                    <span>{s.displayName}</span>
-                    <span
-                      className="v4-status-pill"
-                      data-tone={
-                        s.availability === "available" ? "good" : "muted"
-                      }
-                    >
-                      {s.availability}
-                    </span>
-                  </li>
-                ))}
-            </ul>
-          )}
-        </article>
-        <article className="v4-card">
-          <div className="v4-card-head">
-            <span className="v4-card-icon">
-              <Icon name="tunnel" size={18} />
-            </span>
-            <h3>Xray</h3>
-          </div>
-          {(xray?.ok ? xray.data : []).length === 0 ? (
-            <EmptyState
-              icon="tunnel"
-              title={v4t(locale, "empty.xray.title")}
-              body={v4t(locale, "empty.xray.body")}
-              action={v4t(locale, "empty.xray.action")}
-              onAction={() => {
-                window.location.hash = "#/tunnels/xray";
-              }}
-            />
-          ) : (
-            <ul style={{ margin: 0, padding: 0, listStyle: "none" }}>
-              {xray?.ok &&
-                xray.data.map((s) => (
-                  <li
-                    key={s.ref.id}
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      padding: "6px 0",
-                      borderBottom: "1px solid var(--line-soft)",
-                    }}
-                  >
-                    <span>{s.displayName}</span>
-                    <span className="v4-status-pill" data-tone="muted">
-                      {s.availability}
-                    </span>
-                  </li>
-                ))}
-            </ul>
-          )}
-        </article>
+        {cards.map(({ title, icon, path, kind, result }) => {
+          const rows = publishRows(result);
+          return (
+            <article className="v4-card" key={path}>
+              <div className="v4-card-head">
+                <span className="v4-card-icon">
+                  <Icon name={icon} size={18} />
+                </span>
+                <h3>{title}</h3>
+              </div>
+              {result === null ? (
+                <p role="status">{v4t(locale, "easy.readCatalog")}</p>
+              ) : !rows ? (
+                <p role="status">{v4t(locale, "easy.catalogError")}</p>
+              ) : rows.length === 0 ? (
+                <EmptyState
+                  icon={icon}
+                  title={v4t(locale, `empty.${kind}.title`)}
+                  body={v4t(locale, `empty.${kind}.body`)}
+                />
+              ) : (
+                <ul>
+                  {rows.map((row) => (
+                    <li key={row.id}>{row.name}</li>
+                  ))}
+                </ul>
+              )}
+              <button
+                type="button"
+                className="v4-btn"
+                onClick={() => navigate(path)}
+              >
+                {v4t(locale, "easy.open")} {title}
+              </button>
+            </article>
+          );
+        })}
       </div>
     </div>
   );

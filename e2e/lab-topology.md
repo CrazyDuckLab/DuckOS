@@ -1,6 +1,6 @@
 # DuckOS V1 — Qualification Network Lab
 
-Built on `duck-dev-01` (Debian 13). All assets are disposable and
+Built on `duck-lab-a` (Debian 13). All assets are disposable and
 isolated from the protected management boundary
 (`eth0` [redacted management address], GW [redacted management address]).
 

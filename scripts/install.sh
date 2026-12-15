@@ -70,7 +70,7 @@ bootstrap_vault_master_key() {
 #
 # Lifecycle:
 #   The binary is installed INTO the release tree
-#   (<release>/xray-core/xray). /usr/local/bin/xray is a
+#   (<release>/xray-core/<architecture binary>). /usr/local/bin/xray is a
 #   symlink to that file so an Active → Previous rollback
 #   (internal/upgrade/orchestrator.go Rollback → swap
 #   /opt/duckos/current) atomically swaps the binary as
@@ -154,22 +154,14 @@ install_xray_backend() {
     return 1
   fi
 
-  # Install the binary into the release tree FIRST. The runtime
-  # read path (os.Stat("/usr/local/bin/xray")) must see a real
-  # file, but the canonical truth is the per-release binary so an
-  # Active → Previous rollback swaps the symlink below rather
-  # than leaving a mismatched xray.duckOS release tree:
-  #   /opt/duckos/releases/<version>/xray-core/xray
-  # Symlink:
-  #   /usr/local/bin/xray → /opt/duckos/current/xray-core/xray
-  install -d -o root -g root -m 0755 "$release_dir/xray-core"
-  install -o root -g root -m 0755 "$src" "$release_dir/xray-core/xray"
-  install -d -o root -g root -m 0755 /usr/local/bin
-  # Replace the existing entry (file or symlink) with a fresh
-  # symlink into the release tree. -- forces ln to overwrite.
-  ln -sfn "$release_dir/xray-core/xray" /usr/local/bin/xray
+  # Follow the same atomic release switch as the agent, including
+  # rollbacks. The archive already contains this architecture's pinned
+  # executable. A separately copied "xray" is absent on subsequent swaps.
+  chmod 0755 "$src" || return 1
+  install -d -o root -g root -m 0755 /usr/local/bin || return 1
+  ln -sfn "/opt/duckos/current/xray-core/$binary_basename" /usr/local/bin/xray || return 1
   printf 'Installed xray %s (%s) -> %s (symlinked from /usr/local/bin/xray)\n' \
-    "$XRAY_CORE_VERSION" "$target_arch" "$release_dir/xray-core/xray"
+    "$XRAY_CORE_VERSION" "$target_arch" "$src"
 
   # Smoke test: refuse to leave a half-installed backend. The
   # runtime expects the binary to honour `xray version`.
@@ -217,7 +209,7 @@ usage() {
   printf '%s\n' 'Usage: bash install.sh --artifact /absolute/canonical/artifact-directory [--check | --verify-artifact]' \
     '  --check            Read-only artifact and Debian host preflight (root).' \
     '  --verify-artifact  Read-only artifact integrity/shape check on any build host.' \
-    '  No option installs a fresh internal TEST build; existing installs are refused.'
+    '  Without options, install this build on a fresh host. Existing installs are refused.'
 }
 
 artifact_input=''
@@ -240,7 +232,7 @@ valid_path() {
   [[ "$candidate" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || return 1
   case "/$candidate/" in *'/../'*|*'/./'*|*'//'*) return 1 ;; esac
   case "$candidate" in
-    VERSION|BUILD-INFO.json|install.sh|bin/duck-api|bin/duck-agent|bin/duck-updater|bin/duck-restore|bin/duck-frr-launcher|bin/duck-wg-launcher|systemd/duck-restore.service|systemd/duck-updater.service|systemd/duck-api.service|systemd/duck-agent.service|systemd/duck-dnsmasq.service|systemd/duck-network-recover.service|systemd/duck-frr-launcher.service|systemd/duck-wg-launcher.service) return 0 ;;
+    VERSION|BUILD-INFO.json|LICENSE|COPYRIGHT.md|install.sh|bin/duck|bin/duck-api|bin/duck-agent|bin/duck-updater|bin/duck-restore|bin/duck-frr-launcher|bin/duck-wg-launcher|bin/duck-nft-launcher|bin/duck-route-launcher|bin/duck-tc-launcher|bin/duck-link-launcher|systemd/duck-restore.service|systemd/duck-updater.service|systemd/duck-api.service|systemd/duck-agent.service|systemd/duck-dnsmasq.service|systemd/duck-hostapd.service|systemd/duck-network-recover.service|systemd/duck-frr-launcher.service|systemd/duck-wg-launcher.service|systemd/duck-nft-launcher.service|systemd/duck-route-launcher.service|systemd/duck-tc-launcher.service|systemd/duck-link-launcher.service) return 0 ;;
     web/*) [[ "$candidate" != */ ]] ;;
     xray-core/*) [[ "$candidate" != */ ]] ;;
     *) return 1 ;;
@@ -258,6 +250,70 @@ has_path() {
   for present in "${manifest_paths[@]}"; do [[ "$present" != "$candidate" ]] || return 0; done
   return 1
 }
+verify_elf() {
+  # Python integers do not wrap at 64 bits. Bounds use subtraction/division
+  # before indexing, including malicious UINT64_MAX offsets and counts.
+  command -v python3 >/dev/null 2>&1 || fail 'python3 is required for ELF integrity verification.'
+  python3 - "$1" "$2" <<'PYELF'
+import pathlib
+import struct
+import sys
+
+path = pathlib.Path(sys.argv[1])
+expected_class = int(sys.argv[2], 16)
+data = path.read_bytes()
+
+def reject(message):
+    sys.exit(f"DuckOS installer: {path.name}: ELF {message}")
+
+def extent(offset, count, stride, label):
+    if offset < 0 or offset > len(data) or stride <= 0 or count > (len(data) - offset) // stride:
+        reject(f"{label} exceeds file bounds (truncated binary?)")
+
+header_size, section_size, program_size = (52, 40, 32) if expected_class == 1 else (64, 64, 56)
+if len(data) < header_size:
+    reject("header is incomplete (truncated binary?)")
+if data[:7] != b"\x7fELF" + bytes([expected_class, 1, 1]):
+    reject("class, little-endian encoding or identification version is invalid")
+fmt = "<16sHHIIIIIHHHHHH" if expected_class == 1 else "<16sHHIQQQIHHHHHH"
+_, kind, _, version, _, phoff, shoff, _, ehsize, phentsize, phnum, shentsize, shnum, shstrndx = struct.unpack_from(fmt, data)
+if kind != 2 or version != 1 or ehsize != header_size:
+    reject("executable type, version or header size is invalid")
+# Extended numbering is not used by supported Go release binaries. Reject it
+# explicitly rather than treating zero/escape counts as a valid empty table.
+if shnum == 0 or shstrndx == 0xffff or phnum == 0xffff:
+    reject("extended or missing section/program numbering is unsupported")
+if shoff < header_size or shentsize != section_size or shstrndx >= shnum:
+    reject("section header layout or string-table index is invalid")
+extent(shoff, shnum, shentsize, "section header table")
+section_fmt = "<IIIIIIIIII" if expected_class == 1 else "<IIQQQQIIQQ"
+for index in range(shnum):
+    fields = struct.unpack_from(section_fmt, data, shoff + index * shentsize)
+    _, section_type, _, _, offset, size, _, _, alignment, _ = fields
+    if index == 0 and any(fields):
+        reject("null section header is malformed")
+    if alignment and alignment & (alignment - 1):
+        reject("section alignment is not a power of two")
+    if section_type != 8:  # SHT_NOBITS occupies memory, not file bytes.
+        extent(offset, size, 1, "section data")
+    if index == shstrndx and index != 0 and section_type != 3:
+        reject("section-name string table has the wrong type")
+if phnum:
+    if phoff < header_size or phentsize != program_size:
+        reject("program header layout is invalid")
+    extent(phoff, phnum, phentsize, "program header table")
+    for index in range(phnum):
+        fields = struct.unpack_from("<IIIIIIII" if expected_class == 1 else "<IIQQQQQQ", data, phoff + index * phentsize)
+        if expected_class == 1:
+            kind, offset, _, _, filesz, memsz, _, _ = fields
+        else:
+            kind, _, offset, _, _, filesz, memsz, _ = fields
+        extent(offset, filesz, 1, "program data")
+        if kind == 1 and filesz > memsz:
+            reject("load segment file size exceeds memory size")
+PYELF
+}
+
 verify_artifact() {
   local root=$1 entry relative line expected actual binary magic machine metadata metadata_pattern scan_complete=false count=0 entries=0 total_bytes=0
   [[ -f "$root/SHA256SUMS" && ! -L "$root/SHA256SUMS" ]] || fail 'Missing regular SHA256SUMS.'
@@ -304,45 +360,72 @@ verify_artifact() {
     else fail 'Special files are not allowed in artifacts.'; fi
   done < <(find "$root" -mindepth 1 -print0)
   [[ $count -eq $((${#manifest_paths[@]} + 1)) ]] || fail 'Artifact inventory mismatch.'
-  for relative in VERSION BUILD-INFO.json install.sh bin/duck-api bin/duck-agent bin/duck-updater bin/duck-restore systemd/duck-restore.service systemd/duck-updater.service systemd/duck-api.service systemd/duck-agent.service systemd/duck-dnsmasq.service systemd/duck-network-recover.service web/index.html xray-core/XRAY_CORE_VERSION xray-core/XRAY_CORE_LICENSE xray-core/XRAY_CORE_SHA256SUMS; do
+  # F3: the privileged nftables launcher is MANDATORY inventory. An
+  # artifact without it would install a zero-capability agent with no
+  # privilege holder for every firewall/UPnP operation, so the
+  # preflight rejects the payload before any host mutation.
+  for relative in VERSION BUILD-INFO.json LICENSE COPYRIGHT.md install.sh bin/duck bin/duck-api bin/duck-agent bin/duck-updater bin/duck-restore bin/duck-frr-launcher bin/duck-wg-launcher bin/duck-nft-launcher bin/duck-route-launcher bin/duck-tc-launcher bin/duck-link-launcher systemd/duck-restore.service systemd/duck-updater.service systemd/duck-api.service systemd/duck-agent.service systemd/duck-dnsmasq.service systemd/duck-hostapd.service systemd/duck-network-recover.service systemd/duck-frr-launcher.service systemd/duck-wg-launcher.service systemd/duck-nft-launcher.service systemd/duck-route-launcher.service systemd/duck-tc-launcher.service systemd/duck-link-launcher.service web/index.html xray-core/XRAY_CORE_VERSION xray-core/XRAY_CORE_LICENSE xray-core/XRAY_CORE_SHA256SUMS; do
     has_path "$relative" || fail "Required artifact file is missing: $relative"
   done
   [[ $(wc -c < "$root/VERSION") -le 80 ]] || fail 'VERSION is too long.'
   version=$(< "$root/VERSION")
-  [[ "$version" =~ ^1\.0\.0-dev\.[0-9a-f]{12}(\.dirty)?$ ]] || fail 'Only internal 1.0.0-dev.<12sha>[.dirty] artifacts are supported.'
   [[ $(wc -c < "$root/BUILD-INFO.json") -le 4096 ]] || fail 'BUILD-INFO.json is too large.'
   metadata=$(< "$root/BUILD-INFO.json")
-  # Accept only the canonical JSON emitted by scripts/manifest.mjs. A closed
-  # grammar avoids adding a general JSON interpreter to the Debian runtime.
   metadata_pattern='^\{
-  "version": "(1\.0\.0-dev\.[0-9a-f]{12}(\.dirty)?)",
+  "version": "([A-Za-z0-9.-]+)",
   "commit": "([0-9a-f]{40})",
   "dirty": (true|false),
   "target": "(linux/(amd64|arm64|armv7))",
   "goVersion": "go[0-9]+\.[0-9]+\.[0-9]+",
   "nodeVersion": "v[0-9]+\.[0-9]+\.[0-9]+",
   "sourceDateEpoch": [0-9]+,
-  "kind": "internal-development"
+  "kind": "(internal-development|prerelease|release)"
 \}$'
-  [[ "$metadata" =~ $metadata_pattern ]] || fail 'BUILD-INFO.json must match the canonical internal-build metadata format.'
-  [[ "${BASH_REMATCH[1]}" == "$version" && "${BASH_REMATCH[3]:0:12}" == "${version:10:12}" ]] || fail 'Build metadata version or commit disagrees with VERSION.'
-  if [[ "$version" == *.dirty ]]; then
-    [[ "${BASH_REMATCH[4]}" == true ]] || fail 'Build metadata dirty marker disagrees with VERSION.'
+  [[ "$metadata" =~ $metadata_pattern ]] || fail 'BUILD-INFO.json must match the canonical build metadata format.'
+  metadata_version=${BASH_REMATCH[1]}
+  metadata_commit=${BASH_REMATCH[2]}
+  metadata_dirty=${BASH_REMATCH[3]}
+  metadata_target=${BASH_REMATCH[4]}
+  metadata_arch=${BASH_REMATCH[5]}
+  metadata_kind=${BASH_REMATCH[6]}
+  [[ "$metadata_version" == "$version" ]] || fail 'Build metadata version disagrees with VERSION.'
+  if [[ "$version" =~ ^1\.0\.0-dev\.([0-9a-f]{12})(\.dirty)?$ ]]; then
+    [[ "${metadata_commit:0:12}" == "${BASH_REMATCH[1]}" && "$metadata_kind" == internal-development ]] || fail 'Development identity disagrees with source commit or kind.'
+    if [[ "$version" == *.dirty ]]; then expected_dirty=true; else expected_dirty=false; fi
+    [[ "$metadata_dirty" == "$expected_dirty" ]] || fail 'Build metadata dirty marker disagrees with VERSION.'
+  elif [[ "$version" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+    [[ "$metadata_dirty" == false && "$metadata_kind" == release ]] || fail 'Stable version requires clean release metadata.'
   else
-    [[ "${BASH_REMATCH[4]}" == false ]] || fail 'Build metadata dirty marker disagrees with VERSION.'
+    [[ "$version" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*$ ]] || fail 'Unsupported release version.'
+    IFS=. read -r -a prerelease_parts <<< "${version#*-}"
+    for part in "${prerelease_parts[@]}"; do
+      [[ ! "$part" =~ ^0[0-9]+$ ]] || fail 'Numeric prerelease identifier has a leading zero.'
+    done
+    [[ "$metadata_dirty" == false && "$metadata_kind" == prerelease ]] || fail 'Release metadata must be clean and marked prerelease.'
   fi
-  metadata_target="${BASH_REMATCH[5]}"
-  metadata_arch="${BASH_REMATCH[6]}"
   case "$metadata_target" in
     linux/amd64) expected_elf_class='02'; expected_elf_machine='3e00'; arch_label='amd64 (ELF64 EM_X86_64)' ;;
     linux/arm64) expected_elf_class='02'; expected_elf_machine='b700'; arch_label='arm64 (ELF64 EM_AARCH64)' ;;
     linux/armv7) expected_elf_class='01'; expected_elf_machine='2800'; arch_label='armv7 (ELF32 EM_ARM)' ;;
     *) fail "BUILD-INFO.json declares unsupported build target: $metadata_target" ;;
   esac
-  for binary in duck-api duck-agent duck-updater duck-restore; do
+  for binary in duck duck-api duck-agent duck-updater duck-restore duck-frr-launcher duck-wg-launcher duck-nft-launcher duck-route-launcher duck-tc-launcher duck-link-launcher; do
+    [[ -x "$root/bin/$binary" ]] || fail "$binary must have the executable bit set in the artifact."
     magic=$(od -An -tx1 -N5 "$root/bin/$binary" | tr -d ' \n')
     machine=$(od -An -tx1 -j18 -N2 "$root/bin/$binary" | tr -d ' \n')
     [[ "$magic" == "7f454c46$expected_elf_class" && "$machine" == "$expected_elf_machine" ]] || fail "$binary must be a Linux $arch_label binary; got ELF magic ${magic:0:14} e_machine ${machine:-??}."
+    verify_elf "$root/bin/$binary" "$expected_elf_class"
+  done
+  # F3: binary/service compatibility — the packaged launcher unit must
+  # execute the packaged launcher binary from the release tree.
+  grep -q '/opt/duckos/current/bin/duck-nft-launcher' "$root/systemd/duck-nft-launcher.service" \
+    || fail 'duck-nft-launcher.service does not execute the packaged launcher binary path.'
+  # CA-016: the scoped route / tc / link launchers must execute the
+  # packaged release binary from the release tree, never a path the
+  # installer does not populate.
+  for scoped in route tc link; do
+    grep -q "/opt/duckos/current/bin/duck-${scoped}-launcher" "$root/systemd/duck-${scoped}-launcher.service" \
+      || fail "duck-${scoped}-launcher.service does not execute the packaged launcher binary path."
   done
   # The vendored xray-core binary must match the pin embedded in the
   # artifact's own install.sh for the artifact's target architecture.
@@ -424,10 +507,17 @@ done
 # `useradd --system duck-dnsmasq` lines are silenced by
 # `|| true` so any leftover identity from a previous failed
 # install is reused rather than aborting a fresh install.
-for unit in duck-restore.service duck-updater.service duck-agent.service duck-api.service duck-dnsmasq.service duck-network-recover.service; do
+for unit in duck-restore.service duck-updater.service duck-agent.service duck-api.service duck-dnsmasq.service duck-hostapd.service duck-network-recover.service duck-route-launcher.service duck-tc-launcher.service duck-link-launcher.service; do
   [[ $(systemctl show --property=LoadState --value "$unit") == not-found ]] || fail "Existing systemd unit: $unit"
   for entry in "/etc/systemd/system/$unit" "/usr/lib/systemd/system/$unit" "/lib/systemd/system/$unit"; do
     [[ ! -e "$entry" && ! -L "$entry" ]] || fail "Existing unit path: $entry"
+  done
+  # A stale drop-in overrides the freshly rendered unit (two-VM
+  # witness: an ARA-era speedlab drop-in kept --allowed-uid 986 from a
+  # previous identity and the agent silently reset every IPC
+  # connection). Refuse rather than render into a poisoned unit.
+  for entry in "/etc/systemd/system/$unit.d" "/usr/lib/systemd/system/$unit.d" "/lib/systemd/system/$unit.d"; do
+    [[ ! -d "$entry" ]] || fail "Existing unit drop-in directory: $entry. Remove it and re-run after manual review."
   done
 done
 [[ -z $(ss -H -ltn 'sport = :8080') ]] || fail 'TCP port 8080 is already in use.'
@@ -447,11 +537,48 @@ printf '%s\n' '<(o)__/' ' (___/' 'DuckOS installer'
 agent_attempted=false
 api_attempted=false
 enable_attempted=false
+nft_started=false
+nft_enabled=false
+nft_unit_installed=false
+# F6: a pre-existing launcher unit is preserved for rollback. A
+# conflicting non-DuckOS unit is rejected instead of overwritten so a
+# failed install can always restore the pre-install state. The unit
+# and rollback paths are variables so the failure-injection test can
+# exercise the bookkeeping against a temp root.
+nft_unit_path=${NFT_UNIT_PATH:-/etc/systemd/system/duck-nft-launcher.service}
+nft_rollback_dir=${NFT_ROLLBACK_DIR:-/root/duckos-install-rollback}
+nft_unit_preexisting=false
+if [[ -e $nft_unit_path ]]; then
+  nft_unit_preexisting=true
+  install -d -o root -g root -m 0700 "$nft_rollback_dir"
+  cp -a "$nft_unit_path" "$nft_rollback_dir/duck-nft-launcher.service.preinstall"
+fi
+# rollback_launcher_unit restores the pre-install launcher unit state:
+# a pre-existing unit is restored from the rollback copy; a unit this
+# install created is removed. Only resources created by THIS install
+# are touched. Extracted as a function so the failure-injection test
+# can exercise it against a stubbed systemctl.
+rollback_launcher_unit() {
+  if $nft_started; then systemctl stop duck-nft-launcher.service >/dev/null 2>&1 || printf 'Could not stop duck-nft-launcher; inspect service state.\n' >&2; fi
+  if $nft_enabled; then systemctl disable duck-nft-launcher.service >/dev/null 2>&1 || printf 'Could not disable duck-nft-launcher; inspect service state.\n' >&2; fi
+  if $nft_unit_installed; then
+    if $nft_unit_preexisting; then
+      cp -a "$nft_rollback_dir/duck-nft-launcher.service.preinstall" "$nft_unit_path" \
+        || printf 'Could not restore the pre-existing duck-nft-launcher unit; restore it manually from %s.\n' "$nft_rollback_dir" >&2
+    else
+      rm -f "$nft_unit_path" \
+        || printf 'Could not remove the unit installed by this failed installation.\n' >&2
+    fi
+    systemctl daemon-reload >/dev/null 2>&1 || true
+  fi
+}
+
 finish_failed() {
   local result=$?
   [[ $result -ne 0 ]] || return 0
   trap - EXIT
   unset token
+  rollback_launcher_unit
   if $api_attempted; then systemctl stop duck-api.service >/dev/null 2>&1 || printf 'Could not stop duck-api; inspect service state.\n' >&2; fi
   if $agent_attempted; then systemctl stop duck-agent.service duck-restore.service >/dev/null 2>&1 || printf 'Could not stop duck-agent; inspect service state.\n' >&2; fi
   if $enable_attempted; then systemctl disable duck-agent.service duck-api.service duck-restore.service >/dev/null 2>&1 || printf 'Could not disable DuckOS units; inspect boot enablement.\n' >&2; fi
@@ -480,10 +607,26 @@ install -d -o root -g duckos -m 0750 /etc/duckos /var/lib/duckos
 # rename can succeed without CAP_DAC_OVERRIDE. Mode 0750 keeps
 # it readable for the duckos group (the agent and audit path)
 # but not world-writable.
-install -d -o duckos -g duckos -m 0700 /var/lib/duckos/config /var/lib/duckos/state /var/lib/duckos/identity /var/lib/duckos/policy /var/lib/duckos/xray /var/lib/duckos/backups
+install -d -o duckos -g duckos -m 0700 /var/lib/duckos/identity
+# config/state/policy/xray/identity stay 0700 duckos-owned: the API
+# enforces a private-directory contract on its own journal and identity
+# stores at startup ("state directory must be private" — live witness:
+# a 0750 migration made duck-api refuse to start), so group-read for the
+# backup inventory is architecturally impossible here. The agent's
+# backup export marks these domains APIOwned and excludes them honestly
+# instead; the agent's own journals cover the same committed content.
+install -d -o duckos -g duckos -m 0700 /var/lib/duckos/config /var/lib/duckos/state /var/lib/duckos/policy /var/lib/duckos/xray
+# The backup envelope store is owned by the zero-capability agent
+# (root with an empty bounding set): a duckos-owned 0700 directory
+# is DAC-inaccessible to it, and the catalog read answered
+# "permission denied" on every installed host (two-VM witness).
+# Owner root keeps the export writes; the group allows the restore
+# service to traverse.
+install -d -o root -g duckos -m 0750 /var/lib/duckos/backups
 install -d -o root -g duckos -m 0750 /var/lib/duckos/wireguard
 install -d -o root -g root -m 0700 /var/lib/duckos-agent /var/lib/duckos-agent/network
 install -d -o root -g root -m 0700 /var/lib/duckos-agent/ztp /var/lib/duckos-agent/wireguard /var/lib/duckos-agent/xray /var/lib/duckos-agent/frr /var/lib/duckos-agent/qos /var/lib/duckos-agent/vault /var/lib/duckos-agent/vault/records
+install -d -o root -g root -m 0700 /var/lib/duckos-agent/vxlan-transactions
 bootstrap_vault_master_key /var/lib/duckos-agent/vault/master.key /var/lib/duckos-agent/vault/records
 install -d -o root -g duck-dnsmasq -m 0750 /etc/duckos-dnsmasq
 install -d -o duck-dnsmasq -g duck-dnsmasq -m 0700 /var/lib/duckos-dnsmasq
@@ -504,6 +647,88 @@ elif command -v apt-get >/dev/null 2>&1 && [[ -r /var/cache/apt/pkgcache.bin || 
 else
   printf 'DuckOS installer: FRR binaries not found and apt-get unavailable; routing protocol features will report not installed.\n' >&2
 fi
+
+# DHCP/DNS rendering needs dnsmasq. Without it every LAN candidate
+# dies in preflight ("candidate dnsmasq configuration rejected before
+# the swap" — two-VM witness on duck-lab-b), so the installer
+# provisions it explicitly like the FRR/PPP packages above.
+if command -v dnsmasq >/dev/null 2>&1; then
+  printf 'DuckOS installer: dnsmasq binary detected.\n' >&2
+elif command -v apt-get >/dev/null 2>&1 && [[ -r /var/cache/apt/pkgcache.bin || -r /var/lib/apt/lists ]]; then
+  if DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends dnsmasq >/var/log/duckos-install-dnsmasq.log 2>&1; then
+    printf 'DuckOS installer: dnsmasq package provisioned via apt-get.\n' >&2
+  else
+    printf 'DuckOS installer: apt-get install dnsmasq failed; DHCP/DNS LAN changes will refuse in preflight. See /var/log/duckos-install-dnsmasq.log.\n' >&2
+  fi
+else
+  printf 'DuckOS installer: dnsmasq not found and apt-get unavailable; DHCP/DNS LAN changes will refuse in preflight.\n' >&2
+fi
+
+# The dialled WAN runtime needs ppp (pppd, with the rp-pppoe plugin)
+# and xl2tpd (the L2TPv2 LAC daemon). Both ship in Debian's main
+# repository; without them the dialer channel reports honestly not
+# installed and PPP candidates are refused in preflight.
+if command -v pppd >/dev/null 2>&1 && command -v xl2tpd >/dev/null 2>&1; then
+  printf 'DuckOS installer: pppd and xl2tpd binaries detected.\n' >&2
+elif command -v apt-get >/dev/null 2>&1 && [[ -r /var/cache/apt/pkgcache.bin || -r /var/lib/apt/lists ]]; then
+  if DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ppp xl2tpd >/var/log/duckos-install-ppp.log 2>&1; then
+    printf 'DuckOS installer: ppp and xl2tpd packages provisioned via apt-get.\n' >&2
+  else
+    printf 'DuckOS installer: apt-get install ppp xl2tpd failed; dialled WAN will report not installed. See /var/log/duckos-install-ppp.log.\n' >&2
+  fi
+else
+  printf 'DuckOS installer: pppd/xl2tpd not found and apt-get unavailable; dialled WAN will report not installed.\n' >&2
+fi
+
+# The dialer artifact directory holds rendered peer/xl2tpd/unit files
+# (no secrets — credentials ride the managed chap-secrets section
+# maintained from the vault). The agent creates it when missing, but
+# pre-creating keeps the baseline explicit and auditable.
+install -d -o root -g root -m 0700 /var/lib/duckos-agent/wan-ppp
+
+# The radio runtime needs hostapd (AP daemon) and iw (capability and
+# station readback). Both ship in Debian's main repository. Without
+# them Wi-Fi administration reports honestly unsupported; with them
+# the journal-first radio apply can drive the managed duck-hostapd
+# unit. An offline host keeps the honest not-installed state.
+if command -v hostapd >/dev/null 2>&1 && command -v iw >/dev/null 2>&1; then
+  printf 'DuckOS installer: hostapd and iw binaries detected.\n' >&2
+elif command -v apt-get >/dev/null 2>&1 && [[ -r /var/cache/apt/pkgcache.bin || -r /var/lib/apt/lists ]]; then
+  if DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends hostapd iw >/var/log/duckos-install-hostapd.log 2>&1; then
+    printf 'DuckOS installer: hostapd and iw packages provisioned via apt-get.\n' >&2
+  else
+    printf 'DuckOS installer: apt-get install hostapd iw failed; Wi-Fi administration will report not installed. See /var/log/duckos-install-hostapd.log.\n' >&2
+  fi
+else
+  printf 'DuckOS installer: hostapd/iw not found and apt-get unavailable; Wi-Fi administration will report not installed.\n' >&2
+fi
+
+# The cellular runtime needs ModemManager (mmcli). Without it the
+# cellular surface reports honestly unsupported; with it the
+# journal-first bearer apply can drive the modem over the secret-free
+# argv boundary.
+if command -v mmcli >/dev/null 2>&1; then
+  printf 'DuckOS installer: mmcli binary detected.\n' >&2
+elif command -v apt-get >/dev/null 2>&1 && [[ -r /var/cache/apt/pkgcache.bin || -r /var/lib/apt/lists ]]; then
+  if DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends modemmanager >/var/log/duckos-install-modemmanager.log 2>&1; then
+    printf 'DuckOS installer: ModemManager package provisioned via apt-get.\n' >&2
+  else
+    printf 'DuckOS installer: apt-get install modemmanager failed; cellular administration will report not installed. See /var/log/duckos-install-modemmanager.log.\n' >&2
+  fi
+else
+  printf 'DuckOS installer: mmcli not found and apt-get unavailable; cellular administration will report not installed.\n' >&2
+fi
+
+# The radio journal lives inside the agent state directory; the
+# rendered hostapd configuration lives under /etc/duckos. The agent
+# creates both when missing, but pre-creating them here keeps the
+# permission baseline explicit and auditable. /etc/duckos must keep
+# the 0750 root:duckos shape from the layout block above: duck-api
+# (user duckos) traverses it to read api-token (root:duckos 0640),
+# while the rendered hostapd files inside stay root-only by their own
+# file modes. Recreating the directory root-only here silently broke
+# the token read on fresh installs (reaccept-9879dae witness).
+install -d -o root -g root -m 0700 /var/lib/duckos-agent/wifi-state /var/lib/duckos-agent/cellular-state
 
 # Prepare the FRR per-pathspace state directory. The Debian FRR
 # package ships /var/lib/frr owned by frr:frr, which is the
@@ -868,6 +1093,31 @@ install -o root -g root -m 0644 "$release/systemd/duck-frr-launcher.service" /et
 # talks to the launcher over
 # /run/duckos-agent/wg-launcher.sock.
 install -o root -g root -m 0644 "$release/systemd/duck-wg-launcher.service" /etc/systemd/system/duck-wg-launcher.service
+
+# CA-016: the scoped route / tc / link launchers are enabled at the
+# end of the install, so their units must actually be installed. Each
+# holds exactly CAP_NET_ADMIN, binds its socket into the agent-owned
+# /run/duckos-agent dir after the agent created it (B-006 single-owner
+# RuntimeDirectory model), and executes the packaged release binary
+# (see packaging/systemd/duck-{route,tc,link}-launcher.service).
+install -o root -g root -m 0644 "$release/systemd/duck-route-launcher.service" /etc/systemd/system/duck-route-launcher.service
+install -o root -g root -m 0644 "$release/systemd/duck-tc-launcher.service" /etc/systemd/system/duck-tc-launcher.service
+install -o root -g root -m 0644 "$release/systemd/duck-link-launcher.service" /etc/systemd/system/duck-link-launcher.service
+
+# BETA.3 privilege-boundary remediation: install the dedicated
+# duck-nft-launcher privileged service. The launcher holds
+# CAP_NET_ADMIN only and is the single privilege holder for the
+# DuckOS-owned nftables tables (inet duckos, inet duckos_fw,
+# inet duckos_upnp). The zero-capability agent talks to it over
+# /run/duckos-agent/nft-launcher.sock; the launcher enforces the
+# table-ownership allowlist before any nft execution (see
+# packaging/systemd/duck-nft-launcher.service).
+# Like the WG launcher, the binary lives only in the release tree
+# (/opt/duckos/current/bin/duck-nft-launcher, manifest-verified) so the
+# executed path stays inside the integrity-checked payload.
+nft_unit_installed=true
+install -o root -g root -m 0644 "$release/systemd/duck-nft-launcher.service" "$nft_unit_path"
+systemctl daemon-reload
 install -d -o root -g root -m 0700 /var/lib/duckos-restore /var/lib/duckos/restore-source /var/lib/duckos/restore-live
 install -o root -g root -m 0644 "$release/systemd/duck-restore.service" /etc/systemd/system/duck-restore.service
 install -d -o root -g root -m 0700 /var/lib/duckos-updater
@@ -889,6 +1139,12 @@ install -o root -g root -m 0644 "$release/systemd/duck-api.service" /etc/systemd
 # DNS/DHCP remains inactive until an enrolled network transaction provides and
 # verifies configuration. Installation does not bind ports 53 or 67.
 install -o root -g root -m 0644 "$release/systemd/duck-dnsmasq.service" /etc/systemd/system/duck-dnsmasq.service
+# The managed Wi-Fi access point stays inactive until the Agent's
+# startup reconciliation finds a configured, radio-supported AP plan
+# (the unit's ConditionPathExists guards a missing config). Enabling
+# boot startup is owned by that reconciliation, not by installation —
+# same discipline as DNS/DHCP above.
+install -o root -g root -m 0644 "$release/systemd/duck-hostapd.service" /etc/systemd/system/duck-hostapd.service
 # The boot recovery oneshot prepares /etc/systemd/network before networkd
 # starts. Wire its unit, the dependency symlink systemd-networkd uses to
 # pull it in at boot, and the enablement the boot guard observes after a
@@ -927,7 +1183,8 @@ else
   systemctl start systemd-networkd.service >/dev/null 2>&1 || printf 'Could not start systemd-networkd; networkd inventory will be unavailable until next boot.\n' >&2
 fi
 agent_attempted=true
-systemctl start duck-restore.service duck-frr-launcher.service duck-wg-launcher.service duck-agent.service
+nft_started=true
+systemctl start duck-restore.service duck-frr-launcher.service duck-wg-launcher.service duck-nft-launcher.service duck-agent.service
 api_attempted=true
 systemctl start duck-api.service
 
@@ -945,10 +1202,11 @@ done
 unset token
 $ready || fail 'Authenticated Agent-backed readiness/overview did not pass before the deadline.'
 enable_attempted=true
-systemctl enable duck-agent.service duck-api.service duck-restore.service duck-frr-launcher.service duck-wg-launcher.service
+nft_enabled=true
+systemctl enable duck-agent.service duck-api.service duck-restore.service duck-frr-launcher.service duck-wg-launcher.service duck-nft-launcher.service duck-route-launcher.service duck-tc-launcher.service duck-link-launcher.service
 printf 'ready %s\n' "$version" > /var/lib/duckos/install-status
 trap - EXIT
-printf 'Installed %s as an internal TEST build. Authenticated readiness and overview passed.\n' "$version"
+printf 'Installed %s (%s). Authenticated readiness and overview passed.\n' "$version" "$metadata_kind"
 printf '%s\n' 'API/UI listen at http://127.0.0.1:8080 only. The API token was not printed.' \
   'An administrator can read it with: sudo cat /etc/duckos/api-token' \
   'No DuckOS network configuration was applied. See docs/install.md for limitations and recovery.'

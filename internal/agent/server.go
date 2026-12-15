@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+
+	"github.com/CrazyDuckLab/DuckOS/internal/dhcpsnoop"
 	"github.com/CrazyDuckLab/DuckOS/internal/firstrun"
+	"github.com/CrazyDuckLab/DuckOS/internal/identity"
 	"github.com/CrazyDuckLab/DuckOS/internal/lifecycle"
 	"github.com/CrazyDuckLab/DuckOS/internal/model"
+	"github.com/CrazyDuckLab/DuckOS/internal/network"
 	"net/http"
 	"strings"
 	"time"
@@ -18,36 +22,84 @@ type Observer interface {
 	Overview(context.Context) (model.Overview, error)
 }
 type Handler struct {
-	observer   Observer
-	doctor     DoctorObserver
-	topology   TopologyObserver
-	multiwan   MultiWANObserver
-	qos        QoSObservable
-	ups        UPSObservable
-	migrator   MigrateObservable
-	sitesHost  SitesObservable
-	wifiHost   WifiObservable
-	readiness  ReadinessObserver
-	provenance ProvenanceObserver
-	firstrun   FirstRunObserver
-	diagjobs   DiagJobObserver
-	upgrade    UpgradeObserver
-	backup     BackupObserver
-	restore    interface {
+	observer         Observer
+	doctor           DoctorObserver
+	topology         TopologyObserver
+	multiwan         MultiWANObserver
+	sdwan            *SDWANHost
+	ddns             *DDNSHost
+	explain          *ExplainHost
+	timeHost         *ChronyHost
+	diagRun          *DiagJobRunnerHost
+	netToolsExternal *ExternalTunnelsHost
+	nettools         *NetToolsHost
+	radius           *RadiusHost
+	intca            *IntCAHost
+	acme             *AcmeHost
+	portsec          *PortSecurityHost
+	dhcpsnoop        *DhcpSnoopHost
+	ipv6pd           *Ipv6pdHost
+	acceptanceAccess UPnPAccess
+	// upgradeAccess re-authorizes every upgrade mutation against
+	// ManageUpdates at the agent boundary (CA-004). Nil keeps the
+	// surface fail-closed.
+	upgradeAccess UPnPAccess
+	// qosAccess re-authorizes QoS IPC calls at the agent boundary:
+	// reads against Observe, apply/rollback against ConfigureNetwork.
+	// Nil keeps the surface fail-closed.
+	qosAccess UPnPAccess
+	// networkAccess re-authorizes the network mutation operations
+	// (apply/confirm/rollback/cancel-admission) at the agent boundary
+	// against ConfigureNetwork. Nil keeps every network mutation
+	// fail-closed.
+	networkAccess UPnPAccess
+	// vxlan is the VXLAN dataplane host (CA-008). Nil keeps the
+	// surface fail-closed (503).
+	vxlan           *VxlanHost
+	webhooks        *WebhookHost
+	qos             QoSObservable
+	ups             UPSObservable
+	migrator        MigrateObservable
+	sitesHost       SitesObservable
+	wifiHost        WifiObservable
+	wifiApply       *WifiApplyService
+	readiness       ReadinessObserver
+	provenance      ProvenanceObserver
+	firstrun        FirstRunObserver
+	diagjobs        DiagJobObserver
+	upgrade         UpgradeObserver
+	backup          BackupObserver
+	backupExport    *BackupExportHost
+	envelopeRestore *EnvelopeRestoreHost
+	portalApply     *PortalApplyService
+	restore         interface {
 		ServeRestore(http.ResponseWriter, *http.Request)
 	}
-	anycast   *AnycastHost
-	ztp       *ZTPHost
-	linuxObjs *LinuxObjectsHost
-	wireguard *WireguardHost
-	xray      *XrayHost
-	vault     *VaultHost
-	speedlab  *SpeedLabHost
-	upnp      *UPnPHost
-	wake      *WakeHost
-	frr       *FRRHost
-	slots     chan struct{}
-	network   *NetworkService
+	anycast       *AnycastHost
+	ztp           *ZTPHost
+	linuxObjs     *LinuxObjectsHost
+	wireguard     *WireguardHost
+	xray          *XrayHost
+	vault         *VaultHost
+	speedlab      *SpeedLabHost
+	upnp          *UPnPHost
+	wake          *WakeHost
+	dhcp          *DhcpHost
+	capabilities  *CapabilityProber
+	firewall      *FirewallHost
+	fwrulesH      *FirewallRulesService
+	wan           *WanHost
+	frr           *FRRHost
+	slots         chan struct{}
+	historyH      *HistoryHost
+	portal        *PortalHost
+	modems        ModemRunner
+	modemHost     any
+	modemAccess   UPnPAccess
+	cellularApply *CellularApplyService
+	hotel         *HotelHost
+	watchdogH     *WatchdogHost
+	network       *NetworkService
 }
 
 func NewHandler(observer Observer) *Handler {
@@ -76,12 +128,137 @@ func (h *Handler) EnableMultiWAN(host MultiWANObserver) {
 	h.multiwan = host
 }
 
+// EnableSDWAN registers the SD-WAN scoring host over the live
+// recorded probes. Nil keeps the surface unavailable.
+func (h *Handler) EnableSDWAN(host *SDWANHost) {
+	h.sdwan = host
+}
+
+// EnableDDNS registers the DDNS control host. Nil keeps the surface
+// unavailable.
+func (h *Handler) EnableDDNS(host *DDNSHost) {
+	h.ddns = host
+}
+
+// EnableExplain registers the explain-why host. Nil keeps the surface
+// unavailable.
+func (h *Handler) EnableExplain(host *ExplainHost) {
+	h.explain = host
+}
+
+// EnableTime registers the chrony/time host. Nil keeps the surface
+// unavailable.
+func (h *Handler) EnableTime(host *ChronyHost) {
+	h.timeHost = host
+}
+
+// EnableDiagJobRunner registers the diagnostics job producer. The
+// read-only listing stays on the original diagjobs route.
+func (h *Handler) EnableDiagJobRunner(host *DiagJobRunnerHost) {
+	h.diagRun = host
+}
+
+// EnableNetTools registers the bounded network-tools host.
+func (h *Handler) EnableNetTools(host *NetToolsHost) {
+	h.nettools = host
+}
+
+// EnableExternalTunnels registers the external tunnel detection host.
+func (h *Handler) EnableExternalTunnels(host *ExternalTunnelsHost) {
+	h.netToolsExternal = host
+}
+
+// ServeExternalTunnels delegates to the external tunnels host.
+func (h *Handler) ServeExternalTunnels(w http.ResponseWriter, r *http.Request) {
+	if h.netToolsExternal == nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		problem(w, 503, "external_tunnels_unavailable")
+		return
+	}
+	h.netToolsExternal.ServeExternalTunnels(w, r)
+}
+
+// EnableWebhooks registers the signed-webhook registry host.
+func (h *Handler) EnableWebhooks(host *WebhookHost) {
+	h.webhooks = host
+}
+
+// EnableRadius registers the AAA host.
+func (h *Handler) EnableRadius(host *RadiusHost) {
+	h.radius = host
+}
+
+// EnableIntCA registers the internal PKI registry host.
+func (h *Handler) EnableIntCA(host *IntCAHost) {
+	h.intca = host
+}
+
+// EnableAcme registers the ACME certificates host.
+func (h *Handler) EnableAcme(host *AcmeHost) {
+	h.acme = host
+}
+
+// EnablePortSecurity registers the port-security host (P012).
+func (h *Handler) EnablePortSecurity(host *PortSecurityHost) {
+	h.portsec = host
+}
+
+// EnableDhcpSnoop registers the DHCP snooping / DAI enforcement host.
+func (h *Handler) EnableDhcpSnoop(host *DhcpSnoopHost) {
+	h.dhcpsnoop = host
+}
+
+// EnableIpv6pd registers the Prefix Delegation host.
+func (h *Handler) EnableIpv6pd(host *Ipv6pdHost) {
+	h.ipv6pd = host
+}
+
+// EnableAcceptanceAccess wires the authorizer for acceptance runs.
+func (h *Handler) EnableAcceptanceAccess(access UPnPAccess) {
+	h.acceptanceAccess = access
+}
+
 // EnableQoS registers the QoS host. The host is
 // both the read-only source and the apply/rollback
 // surface; the handler keeps a single reference so
 // the IPC paths share the same state.
 func (h *Handler) EnableQoS(host QoSObservable) {
 	h.qos = host
+}
+
+// EnableNetworkAccess wires the forwarded-identity authorizer for the
+// network mutation surface (F3).
+func (h *Handler) EnableNetworkAccess(access UPnPAccess) {
+	h.networkAccess = access
+}
+
+// authorizeNetwork re-authorizes the forwarded operator identity
+// against ConfigureNetwork before any network mutation is dispatched.
+func (h *Handler) authorizeNetwork(w http.ResponseWriter, r *http.Request) bool {
+	if h.networkAccess == nil {
+		problem(w, 503, "network_unauthorized_surface")
+		return false
+	}
+	v := r.Header.Get("Authorization")
+	if len(v) < 7 || v[:7] != "Bearer " {
+		problem(w, 401, "unauthorized")
+		return false
+	}
+	if _, err := h.networkAccess.Authorize(v[7:], identity.ConfigureNetwork); err != nil {
+		problem(w, 403, "forbidden")
+		return false
+	}
+	return true
+}
+
+// EnableQoSAccess wires the forwarded-identity
+// authorizer for the QoS surface: reads re-authorize
+// against Observe, apply/rollback against
+// ConfigureNetwork. A nil access keeps the surface
+// fail-closed: every QoS IPC call answers 503.
+func (h *Handler) EnableQoSAccess(access UPnPAccess) {
+	h.qosAccess = access
 }
 
 // EnableUPS registers the UPS host. The host is
@@ -115,6 +292,14 @@ func (h *Handler) EnableSites(host SitesObservable) {
 // last probe timestamp.
 func (h *Handler) EnableWifi(host WifiObservable) {
 	h.wifiHost = host
+}
+
+// EnableWifiApply registers the journal-first radio apply service.
+// When present, POST /agent/v1/wifi/apply admits a transaction
+// instead of refusing, and the confirm/rollback verbs operate on the
+// pending transaction.
+func (h *Handler) EnableWifiApply(service *WifiApplyService) {
+	h.wifiApply = service
 }
 
 // EnableReadiness registers the readiness host (G04 agent
@@ -157,12 +342,62 @@ func (h *Handler) EnableUpgrade(host UpgradeObserver) {
 	h.upgrade = host
 }
 
+// EnableUpgradeAccess wires the forwarded-identity authorizer for the
+// upgrade mutation surface (CA-004). A nil access keeps the surface
+// fail-closed: every mutation answers 503.
+func (h *Handler) EnableUpgradeAccess(access UPnPAccess) {
+	h.upgradeAccess = access
+}
+
+// authorizeUpgrade re-authorizes the forwarded operator identity
+// against the exact upgrade permission (ManageUpdates) before any
+// mutation is dispatched. The Engine forwards the operator's identity
+// the same way the FRR proxy does; the bootstrap state (no enrolled
+// identity service) never grants the mutation because the forwarded
+// token authorizer refuses it.
+func (h *Handler) authorizeUpgrade(w http.ResponseWriter, r *http.Request) bool {
+	if h.upgradeAccess == nil {
+		writeUpgradeProblem(w, 503, "upgrade_unauthorized_surface", "Upgrade surface has no authorizer wired.")
+		return false
+	}
+	v := r.Header.Get("Authorization")
+	if len(v) < 7 || v[:7] != "Bearer " {
+		writeUpgradeProblem(w, 401, "unauthorized", "Upgrade mutations require a forwarded operator identity.")
+		return false
+	}
+	if _, err := h.upgradeAccess.Authorize(v[7:], identity.ManageUpdates); err != nil {
+		writeUpgradeProblem(w, 403, "forbidden", "The role does not permit upgrade operations.")
+		return false
+	}
+	return true
+}
+
+// EnableVxlan wires the VXLAN dataplane host (CA-008): the host owns
+// its own authorization and fail-closed transaction surface; a nil
+// host keeps the IPC route an honest 503.
+func (h *Handler) EnableVxlan(host *VxlanHost) {
+	h.vxlan = host
+}
+
 // EnableBackup registers the portable/selective restore
 // bridge (G17). The host exposes a read-only backup
 // catalog + restore plan over IPC; actual restore
 // execution remains Agent-privileged.
 func (h *Handler) EnableBackup(host BackupObserver) {
 	h.backup = host
+}
+
+// EnableBackupExport registers the production envelope export host.
+// Without it POST /api/v1/backup stays an honest 501: the agent
+// refuses to produce an unsigned or ad-hoc backup.
+func (h *Handler) EnableBackupExport(host *BackupExportHost) {
+	h.backupExport = host
+}
+
+// EnableEnvelopeRestore registers the signed-envelope restore host
+// (import + executor-driven recovery).
+func (h *Handler) EnableEnvelopeRestore(host *EnvelopeRestoreHost) {
+	h.envelopeRestore = host
 }
 
 // EnableFRR registers the production FRR runtime
@@ -268,6 +503,33 @@ func (h *Handler) EnableWake(host *WakeHost) {
 	h.wake = host
 }
 
+// EnableDHCP registers the read-only DHCP lease observation
+// host. The host never mutates lease state; it reports what
+// the DHCP server persists.
+func (h *Handler) EnableDHCP(host *DhcpHost) {
+	h.dhcp = host
+}
+
+// EnableFirewall registers the read-only firewall snapshot
+// host. It never mutates rule state.
+func (h *Handler) EnableFirewall(host *FirewallHost) {
+	h.firewall = host
+}
+
+// EnableFirewallRules registers the typed firewall rule
+// management host (beta.4). Mutations apply atomically with
+// verify + rollback inside the host.
+func (h *Handler) EnableFirewallRules(host *FirewallRulesService) {
+	h.fwrulesH = host
+}
+
+// EnableWAN registers the beta.4 WAN staging/observation
+// host. Live apply is refused until the managed-routing
+// integration exists.
+func (h *Handler) EnableWAN(host *WanHost) {
+	h.wan = host
+}
+
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -277,6 +539,160 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.EscapedPath() == DoctorPath {
 		h.ServeDoctor(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == SDWANPath {
+		if h.sdwan == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			problem(w, 503, "sdwan_unavailable")
+			return
+		}
+		h.sdwan.ServeSDWAN(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == LinkFactsPath {
+		h.ServeLinkFacts(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == LinkToolsPath {
+		h.ServeLinkTools(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == ConntrackPath {
+		h.ServeConntrack(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == ExplainPath {
+		if h.explain == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			problem(w, 503, "explain_unavailable")
+			return
+		}
+		h.explain.ServeExplain(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == AcmePath || strings.HasPrefix(r.URL.EscapedPath(), AcmePath+"/") {
+		if h.acme == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			problem(w, 503, "acme_unavailable")
+			return
+		}
+		h.acme.ServeAcme(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == Ipv6pdPath || strings.HasPrefix(r.URL.EscapedPath(), Ipv6pdPath+"/") {
+		if h.ipv6pd == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			problem(w, 503, "ipv6pd_unavailable")
+			return
+		}
+		h.ipv6pd.ServeIpv6pd(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.EscapedPath(), DhcpSnoopPath) {
+		if h.dhcpsnoop == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			problem(w, 503, "dhcpsnoop_unavailable")
+			return
+		}
+		h.dhcpsnoop.ServeDhcpSnoop(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == PortSecurityPath || strings.HasPrefix(r.URL.EscapedPath(), PortSecurityPath+"/") {
+		if h.portsec == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			problem(w, 503, "portsec_unavailable")
+			return
+		}
+		h.portsec.ServePortSecurity(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == AcceptancePath || r.URL.EscapedPath() == AcceptancePath+"/run" {
+		h.ServeAcceptance(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == ExternalTunnelsPath {
+		h.ServeExternalTunnels(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == NAT66Path {
+		h.ServeNAT66(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == IntCAPath || strings.HasPrefix(r.URL.EscapedPath(), IntCAPath+"/") {
+		if h.intca == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			problem(w, 503, "intca_unavailable")
+			return
+		}
+		h.intca.ServeIntCA(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == RadiusPath {
+		if h.radius == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			problem(w, 503, "radius_unavailable")
+			return
+		}
+		h.radius.ServeRadius(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == WebhooksPath || strings.HasPrefix(r.URL.EscapedPath(), WebhooksPath+"/") {
+		if h.webhooks == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			problem(w, 503, "webhooks_unavailable")
+			return
+		}
+		h.webhooks.ServeWebhooks(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == NetToolsRunPath {
+		if h.nettools == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			problem(w, 503, "nettools_unavailable")
+			return
+		}
+		h.nettools.ServeNetToolsRun(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == DiagJobsRunPath {
+		if h.diagRun == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			problem(w, 503, "diagrun_unavailable")
+			return
+		}
+		h.diagRun.ServeDiagJobsRun(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == TimePath || r.URL.EscapedPath() == TimePath+"/config" {
+		if h.timeHost == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			problem(w, 503, "time_unavailable")
+			return
+		}
+		h.timeHost.ServeTime(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.EscapedPath(), DDNSPath) {
+		if h.ddns == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			problem(w, 503, "ddns_unavailable")
+			return
+		}
+		h.ddns.ServeDDNS(w, r)
 		return
 	}
 	if r.URL.EscapedPath() == TopologyPath {
@@ -299,6 +715,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.ServeQoSRollback(w, r)
 		return
 	}
+	if r.URL.EscapedPath() == QoSConfirmPath {
+		h.ServeQoSConfirm(w, r)
+		return
+	}
 	if r.URL.EscapedPath() == UPSPath {
 		h.ServeUPS(w, r)
 		return
@@ -317,6 +737,22 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.EscapedPath() == WifiPath {
 		h.ServeWifi(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == WifiTopologyPath {
+		h.ServeWifiTopology(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == WifiApplyPath {
+		h.ServeWifiApply(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == WifiConfirmPath {
+		h.ServeWifiConfirm(w, r, true)
+		return
+	}
+	if r.URL.EscapedPath() == WifiRollbackPath {
+		h.ServeWifiConfirm(w, r, false)
 		return
 	}
 	if r.URL.EscapedPath() == ReadinessPath {
@@ -353,6 +789,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.EscapedPath() == BackupPath {
 		h.serveBackup(w, r)
+		return
+	}
+	// The backup export host handles the signed-envelope export
+	// surface (POST creates an envelope; GET lists or downloads).
+	// Without this dispatch the export POST reached the fallback 404
+	// and the backup export was unreachable through the IPC (two-VM
+	// witness: 'unknown_operation' from the agent).
+	if strings.HasPrefix(r.URL.EscapedPath(), BackupExportPath) && h.backupExport != nil {
+		h.backupExport.ServeBackupExport(w, r)
+		return
+	}
+	if (r.URL.EscapedPath() == BackupImportPath || r.URL.EscapedPath() == BackupRestore2Path) && h.envelopeRestore != nil {
+		h.envelopeRestore.ServeHTTP(w, r)
 		return
 	}
 	if r.URL.EscapedPath() == BackupRestorePath || r.URL.EscapedPath() == BackupRestorePath+"/reconcile" {
@@ -437,6 +886,102 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.wake.ServeHTTP(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.EscapedPath(), WanPath) {
+		if h.wan == nil {
+			fwrProblem(w, 503, "unavailable", "WAN management is not wired on this agent.")
+			return
+		}
+		h.wan.ServeHTTP(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.EscapedPath(), FirewallRulesPath) {
+		if h.fwrulesH == nil {
+			fwrProblem(w, 503, "unavailable", "Firewall rule management is not wired on this agent.")
+			return
+		}
+		h.fwrulesH.ServeHTTP(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.EscapedPath(), FirewallPath) {
+		if h.firewall == nil {
+			NewFirewallHost(func() (network.NFTSnapshot, error) {
+				return network.NFTSnapshot{}, errors.New("firewall: observation source is not wired")
+			}, nil).ServeHTTP(w, r)
+			return
+		}
+		h.firewall.ServeHTTP(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.EscapedPath(), WatchdogPath) {
+		if h.watchdogH == nil {
+			problem(w, 503, "watchdog_unavailable")
+			return
+		}
+		h.watchdogH.ServeHTTP(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.EscapedPath(), HotelPath) {
+		if h.hotel == nil {
+			problem(w, 503, "hotel_unavailable")
+			return
+		}
+		h.hotel.ServeHTTP(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == CellularPath || strings.HasPrefix(r.URL.EscapedPath(), CellularPath+"/") {
+		h.ServeCellular(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.EscapedPath(), ModemPath) {
+		h.ServeModems(w, r)
+		return
+	}
+	if r.URL.EscapedPath() == PortalConfigurePath && h.portalApply != nil {
+		h.ServePortalConfigure(w, r)
+		return
+	}
+	if (r.URL.EscapedPath() == PortalPath+"/confirm" || r.URL.EscapedPath() == PortalPath+"/rollback") && h.portalApply != nil {
+		h.ServePortalTx(w, r, r.URL.EscapedPath() == PortalPath+"/confirm")
+		return
+	}
+	if strings.HasPrefix(r.URL.EscapedPath(), VxlanPath) {
+		if h.vxlan == nil {
+			problem(w, 503, "vxlan_unavailable")
+			return
+		}
+		h.vxlan.ServeVxlan(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.EscapedPath(), PortalPath) {
+		if h.portal == nil {
+			problem(w, 503, "portal_unavailable")
+			return
+		}
+		h.portal.ServeHTTP(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.EscapedPath(), HistoryPath) {
+		if h.historyH == nil {
+			problem(w, 503, "history_unavailable")
+			return
+		}
+		h.historyH.ServeHTTP(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.EscapedPath(), CapabilityPath) {
+		h.serveCapability(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.EscapedPath(), DhcpPath) {
+		if h.dhcp == nil {
+			NewDhcpHost(func() ([]dhcpsnoop.Lease, error) {
+				return nil, errors.New("dhcp: lease source is not wired")
+			}, nil, "unwired").ServeHTTP(w, r)
+			return
+		}
+		h.dhcp.ServeHTTP(w, r)
 		return
 	}
 	if r.URL.EscapedPath() != OverviewPath {
@@ -608,9 +1153,26 @@ func (h *Handler) upgradeOrchestrator() upgradeMutator {
 // package and runs the production orchestrator's Stage
 // (preflight + materialize + Candidate).
 func (h *Handler) serveUpgradeStage(w http.ResponseWriter, r *http.Request) {
+	if !h.authorizeUpgrade(w, r) {
+		return
+	}
 	oa := h.upgradeOrchestrator()
 	if oa == nil {
 		writeUpgradeProblem(w, 503, "upgrade_unavailable", "Upgrade orchestrator is not configured.")
+		return
+	}
+	// Admission has passed. A full signed package can outlive
+	// lifecycle.Serve's short default response budget, exactly as at the
+	// public API. Extend only this stage operation: 30s to receive the
+	// payload, then a bounded 35s response budget — still strictly bounded,
+	// and every other Agent route keeps its existing deadline.
+	controller := http.NewResponseController(w)
+	if err := controller.SetReadDeadline(time.Now().Add(30 * time.Second)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		writeUpgradeProblem(w, 503, "upgrade_unavailable", "Stage receive deadline unavailable.")
+		return
+	}
+	if err := controller.SetWriteDeadline(time.Now().Add(35 * time.Second)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		writeUpgradeProblem(w, 503, "upgrade_unavailable", "Stage response deadline unavailable.")
 		return
 	}
 	oa.Stage(r.Context(), w, r)
@@ -618,6 +1180,9 @@ func (h *Handler) serveUpgradeStage(w http.ResponseWriter, r *http.Request) {
 
 // serveUpgradeActivate promotes Candidate -> Active.
 func (h *Handler) serveUpgradeActivate(w http.ResponseWriter, r *http.Request) {
+	if !h.authorizeUpgrade(w, r) {
+		return
+	}
 	oa := h.upgradeOrchestrator()
 	if oa == nil {
 		writeUpgradeProblem(w, 503, "upgrade_unavailable", "Upgrade orchestrator is not configured.")
@@ -628,6 +1193,9 @@ func (h *Handler) serveUpgradeActivate(w http.ResponseWriter, r *http.Request) {
 
 // serveUpgradeRollback promotes Previous -> Active.
 func (h *Handler) serveUpgradeRollback(w http.ResponseWriter, r *http.Request) {
+	if !h.authorizeUpgrade(w, r) {
+		return
+	}
 	oa := h.upgradeOrchestrator()
 	if oa == nil {
 		writeUpgradeProblem(w, 503, "upgrade_unavailable", "Upgrade orchestrator is not configured.")
@@ -813,4 +1381,19 @@ func (h *Handler) serveProvenance(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
+}
+
+// EnablePortal registers the captive portal host.
+func (h *Handler) EnablePortal(host *PortalHost) {
+	h.portal = host
+}
+
+// EnableHotel registers the Hotel Mode host.
+func (h *Handler) EnableHotel(host *HotelHost) {
+	h.hotel = host
+}
+
+// EnableWatchdog registers the watchdog host.
+func (h *Handler) EnableWatchdog(host *WatchdogHost) {
+	h.watchdogH = host
 }

@@ -29,12 +29,17 @@ const (
 	ModeStatic Mode = "static"
 	ModePPPoE  Mode = "pppoe"
 	ModeL2TP   Mode = "l2tp"
+	// ModeCellular binds the provider to a ModemManager bearer. The
+	// Link names the wwan netdev the modem reports; addressing and
+	// routes stay owned by ModemManager, so the composed network
+	// interface declares the link without configuring it.
+	ModeCellular Mode = "cellular"
 )
 
 // Valid reports whether m is a known mode.
 func (m Mode) Valid() bool {
 	switch m {
-	case ModeDHCP, ModeStatic, ModePPPoE, ModeL2TP:
+	case ModeDHCP, ModeStatic, ModePPPoE, ModeL2TP, ModeCellular:
 		return true
 	}
 	return false
@@ -187,6 +192,9 @@ type PPPoEConfig struct {
 	PasswordRef string `json:"passwordRef"` // vault ref
 	ServiceName string `json:"serviceName,omitempty"`
 	ACName      string `json:"acName,omitempty"`
+	// Keepalive is the LCP echo interval in seconds; zero means
+	// the 30-second default.
+	Keepalive int `json:"keepalive,omitempty"`
 }
 
 // L2TPConfig holds the L2TP/IPSec parameters.
@@ -194,7 +202,10 @@ type L2TPConfig struct {
 	Server      string `json:"server"`
 	Username    string `json:"username"`
 	PasswordRef string `json:"passwordRef"`
-	PSKRef      string `json:"pskRef,omitempty"`
+	// PSKRef requests L2TP/IPsec; DuckOS deliberately does not
+	// implement IPsec and refuses this field at staging.
+	PSKRef    string `json:"pskRef,omitempty"`
+	Keepalive int    `json:"keepalive,omitempty"`
 }
 
 // Provider is one WAN acquisition plan. A

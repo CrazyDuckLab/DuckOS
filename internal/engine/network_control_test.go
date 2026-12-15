@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/CrazyDuckLab/DuckOS/internal/agent"
+	"github.com/CrazyDuckLab/DuckOS/internal/identity"
 	"github.com/CrazyDuckLab/DuckOS/internal/network"
 	"github.com/CrazyDuckLab/DuckOS/internal/safeapply"
 	"github.com/CrazyDuckLab/DuckOS/internal/state"
@@ -90,6 +91,7 @@ func TestNetworkLostAcknowledgementReconcilesWithoutReplay(t *testing.T) {
 	t.Cleanup(func() { service.Close() })
 	handler := agent.NewHandler(nil)
 	handler.EnableNetwork(service)
+	handler.EnableNetworkAccess(networkTestAccess{})
 	var submissions atomic.Int32
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == agent.NetworkPrefix+"apply" {
@@ -125,7 +127,7 @@ func TestNetworkLostAcknowledgementReconcilesWithoutReplay(t *testing.T) {
 	t.Cleanup(n.Close)
 	snapshot, _ := canonical.Snapshot()
 	candidate := json.RawMessage(`{"version":1,"interfaces":[{"id":"inside","name":"testlan0","kind":"physical","role":"lan","mtu":1500,"dhcpClient":"none","management":true,"addresses":["198.51.100.1/24"]}]}`)
-	tx, err := n.Apply(context.Background(), candidate, snapshot.Current.ID, "owner", "synthetic IPC loss test", 120, "")
+	tx, err := n.Apply(WithForwardedToken(context.Background(), "forwarded-network-token"), candidate, snapshot.Current.ID, "owner", "synthetic IPC loss test", 120, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +153,7 @@ func TestNetworkLostAcknowledgementReconcilesWithoutReplay(t *testing.T) {
 	if s.Current.ID != snapshot.Current.ID || s.Pending.ID != tx.ID || s.Agent.Pending.ID != tx.ID {
 		t.Fatal("canonical state committed early or transaction identity diverged")
 	}
-	if err := n.Confirm(context.Background(), tx.ID); err != nil {
+	if err := n.Confirm(WithForwardedToken(context.Background(), "forwarded-network-token"), tx.ID); err != nil {
 		t.Fatal(err)
 	}
 	s = wait(func(s NetworkState) bool { return s.Reconciled })
@@ -412,4 +414,15 @@ func TestNextPhaseTowardsWalksApplyToRecover(t *testing.T) {
 			}
 		})
 	}
+}
+
+// networkTestAccess grants ConfigureNetwork to the fixture's forwarded
+// token (the agent-boundary re-authorization contract, F3).
+type networkTestAccess struct{}
+
+func (networkTestAccess) Authorize(token string, p identity.Permission) (identity.User, error) {
+	if token == "forwarded-network-token" && p == identity.ConfigureNetwork {
+		return identity.User{Username: "owner", Role: identity.Owner}, nil
+	}
+	return identity.User{}, errors.New("forbidden")
 }

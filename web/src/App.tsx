@@ -16,7 +16,7 @@ import { PagesRouter } from "./pages/Router";
 import { IdentityLogin } from "./IdentityLogin";
 import { ALL_PAGES, PAGES_BY_ROUTE } from "./pages/registry";
 import { messages } from "./i18n/messages";
-import { DuckMark, Icon } from "./icons";
+import { BrandMark, Icon } from "./icons";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 
 export interface AppProps {
@@ -80,7 +80,12 @@ export function App({ identityMode }: AppProps) {
           setToken(null);
         }}
         renderRoute={(route, navigate) => (
-          <ErrorBoundary>
+          // key={route}: the boundary state must NOT survive hash
+          // navigation — a caught error on one page used to keep the
+          // fallback on every subsequent route until a full reload
+          // (installed witness duck-lab-a: one crash poisoned 48
+          // further routes in a traversal).
+          <ErrorBoundary key={route}>
             <PagesRouter
               route={route}
               navigate={navigate}
@@ -135,7 +140,7 @@ function LegacyLogin({
     <div className="login-page">
       <div className="login-top">
         <div className="brand">
-          <DuckMark />
+          <BrandMark />
           <span>
             Duck<span className="brand-light">OS</span>
             <small>YOUR NETWORK. CLEARLY.</small>

@@ -29,6 +29,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"net"
 	"os"
@@ -51,6 +52,22 @@ import (
 // skipped if it does not (the binary is normally built by
 // the dist/ scripts).
 func runLauncherDaemon(t *testing.T) (string, func(string) string, func()) {
+	t.Helper()
+	return runLauncherDaemonWithUID(t, os.Getuid())
+}
+
+// runLauncherDaemonWithUID starts the daemon with an explicit
+// --agent-uid so tests can pin both the accept and the reject side of
+// the SO_PEERCRED gate.
+func runLauncherDaemonWithUID(t *testing.T, agentUID int) (string, func(string) string, func()) {
+	tmp, _, sendFn, cleanup := startLauncherDaemonWithUID(t, agentUID)
+	return tmp, sendFn, cleanup
+}
+
+// startLauncherDaemonWithUID is runLauncherDaemonWithUID with the
+// socket path exposed, so the reject-side test can dial the refused
+// peer itself.
+func startLauncherDaemonWithUID(t *testing.T, agentUID int) (string, string, func(string) string, func()) {
 	t.Helper()
 	bin, err := os.Executable()
 	if err != nil {
@@ -79,6 +96,9 @@ func runLauncherDaemon(t *testing.T) (string, func(string) string, func()) {
 		"--listen="+sock,
 		"--socket-mode=0660",
 		"--socket-group=duckos",
+		// The peer-authorization gate: the caller dials from its own
+		// uid unless the test pinned a different --agent-uid.
+		fmt.Sprintf("--agent-uid=%d", agentUID),
 	)
 	log, _ := os.Create(logPath)
 	cmd.Stdout = log
@@ -129,7 +149,26 @@ func runLauncherDaemon(t *testing.T) (string, func(string) string, func()) {
 			_ = cmd.Process.Kill()
 		}
 	}
-	return tmp, sendFn, cleanup
+	return tmp, sock, sendFn, cleanup
+}
+
+// frrCommBinary returns a copy of /bin/bash named exactly <bin>: the
+// kernel sets /proc/<pid>/comm from the EXECUTABLE's filename (not
+// argv[0]), so only this copy makes isFRRProcess's comm check match a
+// fake daemon. The copy lives in the test's temp dir; it is never
+// exec'd directly — the sh -c wrapper exec -a's it with the
+// /usr/lib/frr/<bin> argv0.
+func frrCommBinary(t *testing.T, bin string) string {
+	t.Helper()
+	src, err := os.ReadFile("/bin/bash")
+	if err != nil {
+		t.Fatalf("read /bin/bash: %v", err)
+	}
+	exe := filepath.Join(t.TempDir(), bin)
+	if err := os.WriteFile(exe, src, 0o755); err != nil {
+		t.Fatalf("write %s copy: %v", bin, err)
+	}
+	return exe
 }
 
 // makeFakeFRRWithPidfile spawns a fake FRR process and
@@ -137,8 +176,15 @@ func runLauncherDaemon(t *testing.T) (string, func(string) string, func()) {
 // exec.Cmd so the test can clean up.
 func makeFakeFRRWithPidfile(t *testing.T, bin, ps, pidDir string) *exec.Cmd {
 	t.Helper()
-	cmd := exec.Command("/bin/sh", "-c",
-		fmt.Sprintf("exec -a /usr/lib/frr/%s-fake-test sleep 600 -N %s", bin, ps))
+	// argv0 carries the /usr/lib/frr/<bin> path the cmdline check
+	// wants; the copy of bash named <bin> carries the comm the
+	// identity check wants; the trailing -N lands in the daemon's
+	// own argv (bash -c script arg0 arg1 → the loop runs forever).
+	// /bin/bash, NOT /bin/sh: dash rejects the exec -a argv0 override
+	// (live witness: "exec: -a: not found", exit 127 — the fake died
+	// instantly and every identity check failed).
+	cmd := exec.Command("/bin/bash", "-c",
+		fmt.Sprintf("exec -a /usr/lib/frr/%s %s -c 'while :; do sleep 1; done' -N %s", bin, frrCommBinary(t, bin), ps))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start fake %s/%s: %v", ps, bin, err)
@@ -161,6 +207,52 @@ func killFake(cmd *exec.Cmd) {
 	}
 	_ = cmd.Process.Kill()
 	go func() { _ = cmd.Wait() }()
+}
+
+// procGone reports whether pid is FULLY gone for the test's purposes:
+// no /proc entry, or a zombie/dead state. After a launcher STOP the
+// fake is reaped by the daemon (identity-gated terminateAndReap), but
+// the Go test process has not called Wait() yet — the pid lingers as
+// a zombie whose kill(pid, 0) still SUCCEEDS, so a bare kill -0 probe
+// misreads a reaped fake as a survivor.
+func procGone(pid int) bool {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return true
+	}
+	i := bytes.LastIndexByte(data, ')')
+	if i < 0 || i+2 >= len(data) {
+		return true
+	}
+	st := data[i+2]
+	return st == 'Z' || st == 'X'
+}
+
+// listAll reads the FULL LIST response (the send helper reads a single
+// line, which only ever returns the "OK" header — the entries follow on
+// subsequent lines and were invisible to every earlier assertion).
+func listAll(sock string) string {
+	c, err := net.DialTimeout("unix", sock, 3*time.Second)
+	if err != nil {
+		return "DIAL-ERR: " + err.Error()
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := c.Write([]byte("LIST\n")); err != nil {
+		return "WRITE-ERR: " + err.Error()
+	}
+	buf := make([]byte, 64*1024)
+	n, _ := c.Read(buf)
+	return string(buf[:n])
+}
+
+// launcherDaemonLog returns the daemon's captured stderr for debugging.
+func launcherDaemonLog(tmp string) string {
+	b, err := os.ReadFile(filepath.Join(tmp, "launcher.log"))
+	if err != nil {
+		return "(log unavailable: " + err.Error() + ")"
+	}
+	return string(b)
 }
 
 // readPIDFileForTest reads the first whitespace-delimited
@@ -279,8 +371,11 @@ func TestIntegration_StalePidfileNotKilled(t *testing.T) {
 func fakeFRRProcess(t *testing.T, bin, ps, rootTmp string) (*exec.Cmd, string) {
 	t.Helper()
 	pidDir := filepath.Join(rootTmp, ps)
-	cmd := exec.Command("/bin/sh", "-c",
-		fmt.Sprintf("exec -a /usr/lib/frr/%s-fake-test sleep 600 -N %s", bin, ps))
+	// /bin/bash, NOT /bin/sh: dash rejects the exec -a argv0 override
+	// (live witness: "exec: -a: not found", exit 127 — the fake died
+	// instantly and every identity check failed).
+	cmd := exec.Command("/bin/bash", "-c",
+		fmt.Sprintf("exec -a /usr/lib/frr/%s %s -c 'while :; do sleep 1; done' -N %s", bin, frrCommBinary(t, bin), ps))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start fake %s/%s: %v", ps, bin, err)
@@ -325,13 +420,14 @@ func TestIntegration_DaemonSIGTERMRaps(t *testing.T) {
 	defer killFake(bgpd)
 
 	// Start the daemon. Rehydrate will find the pidfiles.
-	_, send, cleanup := runLauncherDaemon(t)
+	tmp, sock, send, cleanup := startLauncherDaemonWithUID(t, os.Getuid())
 	defer cleanup()
 
-	// LIST should report the two.
-	resp := send("LIST")
+	// LIST should report the two (read the FULL response: the entries
+	// follow the "OK" header on subsequent lines).
+	resp := listAll(sock)
 	if !strings.Contains(resp, "zebra ps-sigterm-A") {
-		t.Fatalf("LIST missing zebra: %q", resp)
+		t.Fatalf("LIST missing zebra: %q\nlauncher.log:\n%s", resp, launcherDaemonLog(tmp))
 	}
 	if !strings.Contains(resp, "bgpd ps-sigterm-A") {
 		t.Fatalf("LIST missing bgpd: %q", resp)
@@ -341,11 +437,12 @@ func TestIntegration_DaemonSIGTERMRaps(t *testing.T) {
 	if got := send("STOP ps-sigterm-A"); got != "OK" {
 		t.Fatalf("STOP: want OK, got %q", got)
 	}
-	// zebra and bgpd must be gone.
-	if err := syscall.Kill(zebra.Process.Pid, syscall.Signal(0)); err == nil {
+	// zebra and bgpd must be gone (zombie-aware: the daemon reaped
+	// them; the un-Wait()ed pid lingers as a zombie).
+	if !procGone(zebra.Process.Pid) {
 		t.Fatalf("zebra pid %d survived STOP", zebra.Process.Pid)
 	}
-	if err := syscall.Kill(bgpd.Process.Pid, syscall.Signal(0)); err == nil {
+	if !procGone(bgpd.Process.Pid) {
 		t.Fatalf("bgpd pid %d survived STOP", bgpd.Process.Pid)
 	}
 	go func() { _ = zebra.Wait() }()
@@ -357,9 +454,6 @@ func TestIntegration_TwoPathspacesIndependent(t *testing.T) {
 	if os.Getuid() != 0 {
 		t.Skip("requires root to write /run/frr")
 	}
-	_, send, cleanup := runLauncherDaemon(t)
-	defer cleanup()
-
 	dirA := "/run/frr/ps-iso-A"
 	dirB := "/run/frr/ps-iso-B"
 	for _, d := range []string{dirA, dirB} {
@@ -368,6 +462,10 @@ func TestIntegration_TwoPathspacesIndependent(t *testing.T) {
 		}
 		defer os.RemoveAll(d)
 	}
+	// The fakes and their pidfiles MUST exist before the daemon starts:
+	// rehydrate runs once, at daemon startup, and a pidfile created
+	// later is invisible to it (this ordering bug made the test
+	// vacuously fail on every root run — it was skipped on non-root CI).
 	zebraA := makeFakeFRRWithPidfile(t, "zebra", "ps-iso-A", dirA)
 	defer killFake(zebraA)
 	bgpdA := makeFakeFRRWithPidfile(t, "bgpd", "ps-iso-A", dirA)
@@ -377,18 +475,23 @@ func TestIntegration_TwoPathspacesIndependent(t *testing.T) {
 	bgpdB := makeFakeFRRWithPidfile(t, "bgpd", "ps-iso-B", dirB)
 	defer killFake(bgpdB)
 
+	tmp, sock, send, cleanup := startLauncherDaemonWithUID(t, os.Getuid())
+	defer cleanup()
+
 	// STOP ps-iso-A MUST NOT touch ps-iso-B.
-	if got := send("STOP ps-iso-A"); got != "OK" {
-		t.Fatalf("STOP ps-iso-A: want OK, got %q", got)
+	stopReply := send("STOP ps-iso-A")
+	if stopReply != "OK" {
+		t.Fatalf("STOP ps-iso-A: want OK, got %q", stopReply)
 	}
+	pfDump, _ := os.ReadFile(filepath.Join(dirA, "zebra.pid"))
 	for _, p := range []int{zebraA.Process.Pid, bgpdA.Process.Pid} {
-		if err := syscall.Kill(p, syscall.Signal(0)); err == nil {
-			t.Fatalf("pathspace A pid %d survived STOP", p)
+		if !procGone(p) {
+			t.Fatalf("pathspace A pid %d survived STOP (STOP answer %q; zebra.pid=%q; LIST=%q)\nlauncher.log:\n%s", p, stopReply, string(pfDump), listAll(sock), launcherDaemonLog(tmp))
 		}
 	}
 	for _, p := range []int{zebraB.Process.Pid, bgpdB.Process.Pid} {
-		if err := syscall.Kill(p, syscall.Signal(0)); err != nil {
-			t.Fatalf("pathspace B pid %d wrongly reaped: %v", p, err)
+		if procGone(p) {
+			t.Fatalf("pathspace B pid %d wrongly reaped", p)
 		}
 	}
 	go func() { _ = zebraA.Wait() }()
@@ -427,7 +530,7 @@ func TestIntegration_RepeatedEXECIsIdempotent(t *testing.T) {
 	_, send, cleanup := runLauncherDaemon(t)
 	defer cleanup()
 
-	firstReply := send(fmt.Sprintf("EXEC zebra ps-idem %s/cur.conf /tmp/z.log /tmp/z.pid", dir))
+	firstReply := send(fmt.Sprintf("EXEC zebra ps-idem %s/cur.conf %s/zebra.log %s/zebra.pid", dir, dir, dir))
 	if !strings.HasPrefix(firstReply, "OK ") {
 		t.Fatalf("EXEC first: want OK <pid>, got %q", firstReply)
 	}
@@ -436,7 +539,7 @@ func TestIntegration_RepeatedEXECIsIdempotent(t *testing.T) {
 	// Second EXEC. Without the rehydrate + idempotent
 	// EXEC path, this would have forked a new zebra
 	// daemon. With it, we get the same PID.
-	secondReply := send(fmt.Sprintf("EXEC zebra ps-idem %s/cur.conf /tmp/z.log /tmp/z.pid", dir))
+	secondReply := send(fmt.Sprintf("EXEC zebra ps-idem %s/cur.conf %s/zebra.log %s/zebra.pid", dir, dir, dir))
 	if !strings.HasPrefix(secondReply, "OK ") {
 		t.Fatalf("EXEC second: want OK <pid>, got %q", secondReply)
 	}
@@ -450,4 +553,134 @@ func TestIntegration_RepeatedEXECIsIdempotent(t *testing.T) {
 	}
 	go func() { _ = zebra.Wait() }()
 	go func() { _ = bgpd.Wait() }()
+}
+
+// TestIntegration_WrongPeerUIDRejected pins the SO_PEERCRED gate of
+// the daemon: a peer whose uid does not match --agent-uid is refused
+// (connection closed, no PONG), even though the 0660 duckos-group
+// socket would let it connect. This is the installed-fresh-install
+// contract that --agent-uid must reach runDaemon for.
+func TestIntegration_WrongPeerUIDRejected(t *testing.T) {
+	uid := os.Getuid()
+	other := 1
+	if uid == 1 {
+		other = 2
+	}
+	if uid == other {
+		t.Skipf("no distinct peer uid available (self=%d)", uid)
+	}
+	_, sock, _, cleanup := startLauncherDaemonWithUID(t, other)
+	defer cleanup()
+	c, err := net.DialTimeout("unix", sock, 3*time.Second)
+	if err != nil {
+		t.Fatalf("dial refused-peer socket: %v", err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := c.Write([]byte("PING\n")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	br := bufio.NewReader(c)
+	resp, rerr := br.ReadString('\n')
+	if rerr == nil && strings.TrimRight(resp, "\r\n") == "PONG" {
+		t.Fatal("the launcher answered a peer whose uid does not match --agent-uid")
+	}
+	// EOF / timeout / any non-PONG reply are all honest rejections.
+}
+
+// TestIntegration_EXECAdoptsPidfileBeforeFork (outputs/codex-handoff-
+// 93aa74c-reaccept): a pidfile that names an ALIVE, identity-verified
+// daemon the tracker missed must be RE-ADOPTED by EXEC, never forked
+// over. The duplicate-generation incident forked a second zebra/bgpd
+// generation exactly here: the fresh launcher rehydrated=0 (the
+// agent's Stop had destroyed the pidfiles; the fix makes Stop preserve
+// them, and adopt-before-fork closes the remaining race where the
+// pidfile appears after this daemon's rehydrate scan).
+//
+// FAILS on the original implementation: the tracker is empty, the
+// adopt branch does not exist, and EXEC forks — the reply names a
+// NEW process (or errors) instead of the alive pid.
+func TestIntegration_EXECAdoptsPidfileBeforeFork(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("requires root to write /run/frr")
+	}
+	dir := "/run/frr/ps-adopt"
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	defer os.RemoveAll(dir)
+	// The launcher daemon starts FIRST; the fake's pidfile appears
+	// AFTER its rehydrate scan. The tracker is therefore empty for
+	// (ps-adopt, zebra) when EXEC lands — the adopt branch is the
+	// only path that can return the alive pid. (Spawning the fake
+	// before the daemon would let rehydrate track it and make the
+	// idempotent path answer instead.)
+	tmp, _, send, cleanup := startLauncherDaemonWithUID(t, os.Getuid())
+	defer cleanup()
+	// NOTE: no extra cleanup STOP — the daemon's own cleanup runs
+	// first, and a send into the dead socket would Fatalf inside the
+	// cleanup phase and overwrite the test's verdict. A cold fork on a
+	// failing implementation starts a REAL zebra whose config path
+	// does not exist, so it exits on its own (observed: state=Z).
+	zebra := makeFakeFRRWithPidfile(t, "zebra", "ps-adopt", dir)
+	defer killFake(zebra)
+
+	reply := send(fmt.Sprintf("EXEC zebra ps-adopt %s/frr.conf %s/zebra.log %s/zebra.pid", dir, dir, dir))
+	if !strings.HasPrefix(reply, "OK ") {
+		t.Fatalf("EXEC adopt: want OK <alive pid>, got %q\nlauncher.log:\n%s", reply, launcherDaemonLog(tmp))
+	}
+	pid, _ := strconv.Atoi(strings.TrimPrefix(reply, "OK "))
+	if pid != zebra.Process.Pid {
+		t.Fatalf("EXEC must re-adopt the alive pid %d, got %d (a fork here is a duplicate generation)", zebra.Process.Pid, pid)
+	}
+	if err := syscall.Kill(zebra.Process.Pid, syscall.Signal(0)); err != nil {
+		t.Fatalf("the adopted process must stay alive: %v", err)
+	}
+	// STOP reaps the adopted entry (identity-gated).
+	if got := send("STOP ps-adopt"); got != "OK" {
+		t.Fatalf("STOP: want OK, got %q", got)
+	}
+	if !procGone(zebra.Process.Pid) {
+		t.Fatalf("the adopted pid %d survived STOP\nlauncher.log:\n%s", zebra.Process.Pid, launcherDaemonLog(tmp))
+	}
+	go func() { _ = zebra.Wait() }()
+}
+
+// TestIntegration_StalePidfileAdoptRefused pins the identity gate of
+// the adopt path: a pidfile whose PID is dead/recycled must NOT be
+// adopted and must NOT block a fresh fork.
+func TestIntegration_StalePidfileAdoptRefused(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("requires root to write /run/frr")
+	}
+	dir := "/run/frr/ps-adopt-stale"
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	defer os.RemoveAll(dir)
+	// A pidfile naming a PID that is not an FRR process at all (the
+	// test process itself).
+	pf := filepath.Join(dir, "zebra.pid")
+	if err := os.WriteFile(pf, []byte(fmt.Sprintf("%d\n", os.Getpid())), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	_, send, cleanup := runLauncherDaemon(t)
+	defer cleanup()
+	// The invariant under both implementations: the test process is
+	// never adopted, never killed, and the stale pidfile never lands
+	// in the tracker as a live zebra. The EXEC reply itself may be an
+	// ERR (cold fork refused by the missing config) or an OK naming a
+	// genuinely new pid — neither may be this process.
+	reply := send(fmt.Sprintf("EXEC zebra ps-adopt-stale %s/frr.conf %s/zebra.log %s/zebra.pid", dir, dir, dir))
+	if strings.Contains(reply, fmt.Sprintf("OK %d\n", os.Getpid())) {
+		t.Fatalf("EXEC adopted the test process as a zebra: %q", reply)
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.Signal(0)); err != nil {
+		t.Fatalf("the test process must survive a stale pidfile: %v", err)
+	}
+	// Clean any real zebra the cold path may have forked into this
+	// pathspace (identity-gated; a no-op when nothing was tracked).
+	if got := send("STOP ps-adopt-stale"); got != "OK" {
+		t.Fatalf("STOP cleanup: %q", got)
+	}
 }

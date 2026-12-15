@@ -134,3 +134,58 @@ func TestExpandedPolicyPlanHasHardArtifactBound(t *testing.T) {
 		t.Fatal("expanded artifact limit was not enforced", err)
 	}
 }
+
+func TestPolicyFailurePolicyValidation(t *testing.T) {
+	base := fixture()
+	base.Routes = append(base.Routes, Route{ID: "vpn", Interface: "uplink", Destination: "0.0.0.0/0", Table: 10000})
+	for _, mode := range []string{"", PolicyFailClosed, PolicyFallbackDirect, PolicyBlockOnFailure} {
+		c := base
+		c.PolicyRules = []PolicyRule{{ID: "vpn-rule", Family: "ipv4", Priority: 20000, Table: 10000, From: "198.51.100.0/24", FailurePolicy: mode}}
+		if err := c.Validate(); err != nil {
+			t.Fatalf("mode %q must validate: %v", mode, err)
+		}
+	}
+	c := base
+	c.PolicyRules = []PolicyRule{{ID: "vpn-rule", Family: "ipv4", Priority: 20000, Table: 10000, From: "198.51.100.0/24", FailurePolicy: "leak-anyway"}}
+	if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "failure mode") {
+		t.Fatalf("unknown failure mode must be refused, got %v", err)
+	}
+}
+
+func TestPolicyFailurePolicyRendering(t *testing.T) {
+	base := fixture()
+	base.Routes = append(base.Routes, Route{ID: "vpn", Interface: "uplink", Destination: "0.0.0.0/0", Table: 10000})
+	render := func(rule PolicyRule) string {
+		c := base
+		c.PolicyRules = []PolicyRule{rule}
+		if err := c.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		p, err := Render(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.Networkd["10-duckos-inside.network"]
+	}
+	// Connected-network guards are always fail-closed by design; the
+	// fixture's connected prefixes contribute 3 unreachable guards.
+	// The policy rule adds exactly one more in fail-closed mode.
+	count := func(haystack, needle string) int { return strings.Count(haystack, needle) }
+	got := render(PolicyRule{ID: "vpn-rule", Family: "ipv4", Priority: 20000, Table: 10000, From: "198.51.100.0/24"})
+	if n := count(got, "Type=unreachable"); n != 4 || count(got, "Type=blackhole") != 0 {
+		t.Fatalf("fail-closed must add exactly one unreachable guard, got %d:\n%s", n, got)
+	}
+	// block: the extra guard is a blackhole instead.
+	got = render(PolicyRule{ID: "vpn-rule", Family: "ipv4", Priority: 20000, Table: 10000, From: "198.51.100.0/24", FailurePolicy: PolicyBlockOnFailure})
+	if n := count(got, "Type=unreachable"); n != 3 || count(got, "Type=blackhole") != 1 {
+		t.Fatalf("block must render a blackhole guard, got unreachable=%d blackhole=%d:\n%s", n, count(got, "Type=blackhole"), got)
+	}
+	// fallback-direct: no guard for the rule; only the connected guards.
+	got = render(PolicyRule{ID: "vpn-rule", Family: "ipv4", Priority: 20000, Table: 10000, From: "198.51.100.0/24", FailurePolicy: PolicyFallbackDirect})
+	if n := count(got, "Type=unreachable"); n != 3 || count(got, "Type=blackhole") != 0 {
+		t.Fatalf("fallback-direct must not add a guard, got unreachable=%d:\n%s", n, got)
+	}
+	if !strings.Contains(got, "Table=10000") {
+		t.Fatalf("fallback-direct must keep the table lookup:\n%s", got)
+	}
+}

@@ -58,11 +58,14 @@ func (h *Handler) handleObjects(w http.ResponseWriter, r *http.Request) {
 	// enrolled, the caller's role must be allowed to observe
 	// at all. The overlay then refines on a per-object basis.
 	var role identity.Role
+	var actor identity.User
 	if h.identity != nil && h.identity.Enrolled() {
-		if _, err := h.identity.Authorize(token, identity.Observe); err != nil {
+		u, err := h.identity.Authorize(token, identity.Observe)
+		if err != nil {
 			problem(w, r, 403, errorCategoryFromCode("forbidden"), "forbidden", "Caller is not allowed to observe this object.")
 			return
 		}
+		actor = u
 		role, _ = h.identity.Role(token)
 	} else if h.policy != nil {
 		// The overlay is wired but the identity service is
@@ -79,7 +82,7 @@ func (h *Handler) handleObjects(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = role // role is non-empty only when policy is wired
 	params := ParseCollectionParams(r.URL.RawQuery)
-	col, err := h.engine.ObjectList(r.Context(), kind, object.CollectionParams{Limit: params.Limit, After: params.After})
+	col, err := h.engine.ObjectList(r.Context(), identity.ForwardedToken(h.assertionKey, actor), kind, object.CollectionParams{Limit: params.Limit, After: params.After})
 	if err != nil {
 		writeEngineError(w, r, err)
 		return
@@ -121,6 +124,11 @@ var supportedObjectKinds = []string{
 	"ospf.area",
 	"isis.area",
 	"route.map",
+	"routing.vrf",
+	"routing.bfd",
+	"routing.rpki",
+	"routing.pim",
+	"routing.vrrp",
 }
 
 // IsObjectKind reports whether the supplied kind is one of

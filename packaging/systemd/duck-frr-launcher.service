@@ -67,13 +67,26 @@ RuntimeDirectory=
 # duck-agent (which keeps its empty bounding set) and
 # never reaches the FRR child (which inherits from
 # the launcher's Effective set, not its bounding set).
-CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SYS_ADMIN CAP_KILL
+# CAP_CHOWN: the launcher pre-creates /run/frr/<pathspace> and hands it
+# to the frr identity (os.Chown in execFRR) — without CHOWN in E the
+# dir lands root:root and the dropped child can open neither the log
+# nor the pidfile (live witness: every EXEC died on the 5s pidfile
+# timeout; "chown /run/frr/duckos to frr: operation not permitted").
+CapabilityBoundingSet=CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_SYS_ADMIN CAP_KILL CAP_CHOWN
 AmbientCapabilities=
 # ReadWritePaths lets the launcher create its socket
-# under /run/duckos-agent (owned by duck-agent.service).
-# ProtectSystem=strict makes the rest of / read-only
-# so we MUST list /run/duckos-agent explicitly here.
-ReadWritePaths=/run/duckos-agent
+# under /run/duckos-agent (owned by duck-agent.service)
+# and confine its FRR state work to the pathspace tree
+# (/run/frr) plus the FRR-owned /etc/frr and /var/lib/frr.
+# ProtectSystem=strict makes the rest of / read-only, so a
+# compromised peer cannot steer the launcher's privileged
+# mkdir/exec outside its state tree; the EXEC validator in
+# cmd/duck-frr-launcher/main.go enforces the same
+# confinement in code.
+ProtectSystem=strict
+ReadWritePaths=/run/duckos-agent /run/frr /etc/frr /var/lib/frr
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 # KillMode=process keeps systemd from reaping the
 # launcher's tracked FRR children when the launcher
 # is stopped. The FRR daemons are owned by the
@@ -93,7 +106,7 @@ NoNewPrivileges=no
 User=root
 Group=duckos
 SupplementaryGroups=frr frrvty
-ExecStart=/usr/libexec/duckos/duck-frr-launcher --daemon --listen=/run/duckos-agent/frr-launcher.sock --socket-mode=0660 --socket-group=duckos
+ExecStart=/usr/libexec/duckos/duck-frr-launcher --daemon --listen=/run/duckos-agent/frr-launcher.sock --socket-mode=0660 --socket-group=duckos --agent-uid=0
 Restart=on-failure
 RestartSec=2
 TimeoutStopSec=10

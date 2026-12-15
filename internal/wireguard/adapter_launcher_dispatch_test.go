@@ -32,6 +32,10 @@ type fakeTyper struct {
 	setConfPort int
 	setConfPeer int
 	err         error
+	// setConfErr fails ONLY the SetConf call — the launcher's kernel
+	// effect — so the tests can place a failure after the preflight
+	// boundary (LinkAdd/AddrAdd already applied = partial effect).
+	setConfErr error
 }
 
 func (f *fakeTyper) LinkAdd(ifname string) error {
@@ -81,6 +85,9 @@ func (f *fakeTyper) LinkDown(ifname string) error { return nil }
 func (f *fakeTyper) SetConf(ifname string, listenPort int, privateKey []byte, peers []PeerConf) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.setConfErr != nil {
+		return f.setConfErr
+	}
 	if f.err != nil {
 		return f.err
 	}

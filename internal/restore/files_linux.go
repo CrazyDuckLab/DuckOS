@@ -7,10 +7,12 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -260,4 +262,36 @@ func (r *root) write(name string, v image) error {
 		return err
 	}
 	return dir.Sync()
+}
+
+// assertRestoreRoot re-asserts the installer contract for one managed
+// restore root: root:root 0700 (install.sh creates all three this way).
+// The restore unit holds CAP_CHOWN (and nothing else beyond its tight
+// bounding set), so the repair is exactly as privileged as the service
+// needs and never widens the directory's privacy. A failure surfaces
+// with the directory and the required owner so the operator sees WHICH
+// root drifted instead of a bare "permission denied".
+func assertRestoreRoot(dir string) error {
+	st, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("restore root %s: %w", dir, err)
+	}
+	want := os.FileMode(0o700)
+	if !st.IsDir() {
+		return fmt.Errorf("restore root %s: not a directory", dir)
+	}
+	if st.Mode().Perm() != want {
+		if err := os.Chmod(dir, want); err != nil {
+			return fmt.Errorf("restore root %s: chmod 0700: %w", dir, err)
+		}
+	}
+	if st, err = os.Stat(dir); err != nil {
+		return fmt.Errorf("restore root %s: %w", dir, err)
+	}
+	if st.Sys().(*syscall.Stat_t).Uid != 0 || st.Sys().(*syscall.Stat_t).Gid != 0 {
+		if err := os.Chown(dir, 0, 0); err != nil {
+			return fmt.Errorf("restore root %s: chown root:root (installer contract): %w", dir, err)
+		}
+	}
+	return nil
 }

@@ -97,6 +97,50 @@ export interface Messages {
     discardAll: string;
   };
 
+  /* WAN tunnels (PPPoE / plain L2TP) — beta.4 network core */
+  wanTunnels: {
+    title: string;
+    description: string;
+    providers: string;
+    noProviders: string;
+    addProvider: string;
+    mode: string;
+    pppoe: string;
+    l2tp: string;
+    link: string;
+    username: string;
+    password: string;
+    passwordKeep: string;
+    server: string;
+    serviceName: string;
+    acName: string;
+    mtu: string;
+    mru: string;
+    keepalive: string;
+    mssClamp: string;
+    stage: string;
+    apply: string;
+    remove: string;
+    diagnose: string;
+    confirm: string;
+    rollback: string;
+    staged: string;
+    transaction: string;
+    units: string;
+    device: string;
+    observation: string;
+    ipsecUnsupported: string;
+    applyWarning: string;
+    stageOk: string;
+    applyOk: string;
+    idRequired: string;
+    linkRequired: string;
+    userRequired: string;
+    serverRequired: string;
+    passwordRequired: string;
+    idPattern: string;
+  };
+
   nav: {
     interfaces: string;
     wan: string;
@@ -170,6 +214,54 @@ export interface Messages {
     easy: string;
   };
 
+  configHistory: {
+    title: string;
+    empty: string;
+    colRevision: string;
+    colWhen: string;
+    colOutcome: string;
+    colTx: string;
+  };
+  dnsEditor?: {
+    errUpstream?: string;
+    errName?: string;
+    errAddress?: string;
+    errDuplicate?: string;
+    errTooMany?: string;
+    errTooManyRecords?: string;
+    evUpstreams?: string;
+    evRecords?: string;
+    evPolicy?: string;
+    upstreamsTitle?: string;
+    upstreamsEmpty?: string;
+    colUpstream?: string;
+    remove?: string;
+    addUpstream?: string;
+    recordsTitle?: string;
+    recordsEmpty?: string;
+    colName?: string;
+    colAddress?: string;
+    addRecord?: string;
+    policyTitle?: string;
+    policyLabel?: string;
+    policyOff?: string;
+    policyRedirect?: string;
+    policyHint?: string;
+    applied?: string;
+    confirmed?: string;
+    rolledBack?: string;
+    phasePending?: string;
+    phaseFailed?: string;
+    phaseApplied?: string;
+    phaseRolledBack?: string;
+    validateApply?: string;
+    applying?: string;
+    confirm?: string;
+    windowExpired?: string;
+    rollback?: string;
+    safeApplyHint?: string;
+    errNotDirty?: string;
+  };
   candidate: {
     title: string;
     empty: string;
@@ -485,6 +577,15 @@ const en: Messages = {
     easyModeHint: "In Easy mode",
   },
 
+  configHistory: {
+    title: "Configuration history",
+    empty: "No prior revisions in the journal.",
+    colRevision: "Revision",
+    colWhen: "When",
+    colOutcome: "Outcome",
+    colTx: "Transaction",
+  },
+
   health: {
     healthy: "System healthy",
     needsAttention: "Needs attention",
@@ -510,6 +611,54 @@ const en: Messages = {
     changesWaiting: "changes waiting to apply",
     validateAndApply: "Validate & Apply",
     discardAll: "Discard all",
+  },
+
+  wanTunnels: {
+    title: "WAN connections (PPPoE / L2TP)",
+    description:
+      "Provider configuration, Safe Apply and dialer diagnostics. Passwords are sealed into the vault; only references are stored.",
+    providers: "Providers",
+    noProviders: "No WAN providers staged.",
+    addProvider: "Stage provider",
+    mode: "Mode",
+    pppoe: "PPPoE",
+    l2tp: "L2TP (plain, no IPsec)",
+    link: "Physical interface",
+    username: "Username",
+    password: "Password",
+    passwordKeep: "leave empty to keep the stored credential",
+    server: "LNS server",
+    serviceName: "Service name (optional)",
+    acName: "Access concentrator (optional)",
+    mtu: "MTU",
+    mru: "MRU",
+    keepalive: "LCP keepalive (s)",
+    mssClamp: "MSS clamping",
+    stage: "Stage",
+    apply: "Apply via Safe Apply",
+    remove: "Remove",
+    diagnose: "Diagnose",
+    confirm: "Confirm change",
+    rollback: "Roll back now",
+    staged: "staged",
+    transaction: "Transaction",
+    units: "Dialer units",
+    device: "PPP device",
+    observation: "Observation",
+    ipsecUnsupported:
+      "L2TP/IPsec is not supported; only plain L2TPv2 over UDP.",
+    applyWarning:
+      "Applying mutates the live uplink. The change rolls back automatically unless confirmed within the window.",
+    stageOk: "Provider staged.",
+    applyOk: "Admitted through Safe Apply.",
+    idRequired: "Provider id is required (lowercase letters, digits, dash).",
+    linkRequired: "Physical interface is required.",
+    userRequired: "Username is required.",
+    serverRequired: "LNS server is required for L2TP.",
+    passwordRequired:
+      "A password is required for the first stage of a tunnel provider.",
+    idPattern:
+      "Provider id must be lowercase letters, digits, dot, dash, colon or underscore.",
   },
 
   nav: {
@@ -859,6 +1008,54 @@ const ru: Messages = {
     unknown: "Неизвестно",
     unavailable: "Нет данных",
   },
+  wanTunnels: {
+    title: "WAN-подключения (PPPoE / L2TP)",
+    description:
+      "Конфигурация провайдеров, Safe Apply и диагностика дозвона. Пароли запечатываются в хранилище; сохраняются только ссылки.",
+    providers: "Провайдеры",
+    noProviders: "WAN-провайдеры не добавлены.",
+    addProvider: "Добавить провайдера",
+    mode: "Режим",
+    pppoe: "PPPoE",
+    l2tp: "L2TP (без IPsec)",
+    link: "Физический интерфейс",
+    username: "Имя пользователя",
+    password: "Пароль",
+    passwordKeep: "оставьте пустым, чтобы сохранить сохранённый пароль",
+    server: "Сервер LNS",
+    serviceName: "Имя сервиса (необязательно)",
+    acName: "Концентратор доступа (необязательно)",
+    mtu: "MTU",
+    mru: "MRU",
+    keepalive: "LCP keepalive (с)",
+    mssClamp: "MSS-клампинг",
+    stage: "Сохранить",
+    apply: "Применить через Safe Apply",
+    remove: "Удалить",
+    diagnose: "Диагностика",
+    confirm: "Подтвердить изменение",
+    rollback: "Откатить сейчас",
+    staged: "сохранён",
+    transaction: "Транзакция",
+    units: "Юниты дозвона",
+    device: "PPP-устройство",
+    observation: "Наблюдение",
+    ipsecUnsupported:
+      "L2TP/IPsec не поддерживается; только обычный L2TPv2 поверх UDP.",
+    applyWarning:
+      "Применение меняет активный аплинк. Изменение откатывается автоматически, если не подтвердить его в отведённое окно.",
+    stageOk: "Провайдер сохранён.",
+    applyOk: "Принято через Safe Apply.",
+    idRequired:
+      "Требуется идентификатор провайдера (строчные буквы, цифры, дефис).",
+    linkRequired: "Требуется физический интерфейс.",
+    userRequired: "Требуется имя пользователя.",
+    serverRequired: "Для L2TP требуется сервер LNS.",
+    passwordRequired:
+      "Для первого сохранения туннельного провайдера нужен пароль.",
+    idPattern:
+      "Идентификатор: строчные буквы, цифры, точка, дефис, двоеточие или подчёркивание.",
+  },
   nav: {
     ...en.nav,
     interfaces: "Интерфейсы",
@@ -935,6 +1132,16 @@ const ru: Messages = {
     empty:
       "Изменений нет. Система соответствует последней применённой ревизии.",
   },
+
+  configHistory: {
+    title: "Konfigurationshistorie",
+    empty: "Keine früheren Revisionen im Journal.",
+    colRevision: "Revision",
+    colWhen: "Wann",
+    colOutcome: "Ergebnis",
+    colTx: "Transaktion",
+  },
+
   page: {
     easyHomeTitle: "Главная",
     easyInternetTitle: "Интернет",
@@ -1164,6 +1371,55 @@ const de: Messages = {
     unknown: "Unbekannt",
     unavailable: "Nicht verfügbar",
   },
+  wanTunnels: {
+    title: "WAN-Verbindungen (PPPoE / L2TP)",
+    description:
+      "Provider-Konfiguration, Safe Apply und Wähl-Diagnose. Passwörter werden im Tresor versiegelt; nur Referenzen werden gespeichert.",
+    providers: "Provider",
+    noProviders: "Keine WAN-Provider hinterlegt.",
+    addProvider: "Provider anlegen",
+    mode: "Modus",
+    pppoe: "PPPoE",
+    l2tp: "L2TP (ohne IPsec)",
+    link: "Physische Schnittstelle",
+    username: "Benutzername",
+    password: "Passwort",
+    passwordKeep: "leer lassen, um das gespeicherte Passwort zu behalten",
+    server: "LNS-Server",
+    serviceName: "Dienstname (optional)",
+    acName: "Access Concentrator (optional)",
+    mtu: "MTU",
+    mru: "MRU",
+    keepalive: "LCP-Keepalive (s)",
+    mssClamp: "MSS-Clamping",
+    stage: "Speichern",
+    apply: "Über Safe Apply anwenden",
+    remove: "Entfernen",
+    diagnose: "Diagnose",
+    confirm: "Änderung bestätigen",
+    rollback: "Jetzt zurückrollen",
+    staged: "gespeichert",
+    transaction: "Transaktion",
+    units: "Wähleinheiten",
+    device: "PPP-Gerät",
+    observation: "Beobachtung",
+    ipsecUnsupported:
+      "L2TP/IPsec wird nicht unterstützt; nur natives L2TPv2 über UDP.",
+    applyWarning:
+      "Das Anwenden verändert den aktiven Uplink. Die Änderung rollt automatisch zurück, wenn sie nicht innerhalb des Fensters bestätigt wird.",
+    stageOk: "Provider gespeichert.",
+    applyOk: "Über Safe Apply angenommen.",
+    idRequired:
+      "Provider-ID erforderlich (Kleinbuchstaben, Ziffern, Bindestrich).",
+    linkRequired: "Physische Schnittstelle erforderlich.",
+    userRequired: "Benutzername erforderlich.",
+    serverRequired: "Für L2TP ist ein LNS-Server erforderlich.",
+    passwordRequired:
+      "Für das erste Speichern eines Tunnel-Providers wird ein Passwort benötigt.",
+    idPattern:
+      "Provider-ID: Kleinbuchstaben, Ziffern, Punkt, Bindestrich, Doppelpunkt oder Unterstrich.",
+  },
+
   nav: {
     ...en.nav,
     interfaces: "Schnittstellen",
@@ -1227,6 +1483,16 @@ const de: Messages = {
     title: "Ausstehende Änderungen",
     empty: "Keine Änderungen offen. System entspricht der letzten Revision.",
   },
+
+  configHistory: {
+    title: "Historial de configuración",
+    empty: "No hay revisiones previas en el diario.",
+    colRevision: "Revisión",
+    colWhen: "Cuándo",
+    colOutcome: "Resultado",
+    colTx: "Transacción",
+  },
+
   page: {
     easyHomeTitle: "Start",
     easyInternetTitle: "Internet",
@@ -1460,6 +1726,55 @@ const es: Messages = {
     unknown: "Desconocido",
     unavailable: "No disponible",
   },
+  wanTunnels: {
+    title: "Conexiones WAN (PPPoE / L2TP)",
+    description:
+      "Configuración de proveedores, Safe Apply y diagnóstico de marcado. Las contraseñas se sellan en la bóveda; solo se guardan referencias.",
+    providers: "Proveedores",
+    noProviders: "No hay proveedores WAN configurados.",
+    addProvider: "Añadir proveedor",
+    mode: "Modo",
+    pppoe: "PPPoE",
+    l2tp: "L2TP (sin IPsec)",
+    link: "Interfaz física",
+    username: "Usuario",
+    password: "Contraseña",
+    passwordKeep: "dejar vacío para conservar la credencial guardada",
+    server: "Servidor LNS",
+    serviceName: "Nombre de servicio (opcional)",
+    acName: "Concentrador de acceso (opcional)",
+    mtu: "MTU",
+    mru: "MRU",
+    keepalive: "LCP keepalive (s)",
+    mssClamp: "Fijado de MSS",
+    stage: "Guardar",
+    apply: "Aplicar con Safe Apply",
+    remove: "Eliminar",
+    diagnose: "Diagnóstico",
+    confirm: "Confirmar cambio",
+    rollback: "Revertir ahora",
+    staged: "guardado",
+    transaction: "Transacción",
+    units: "Unidades de marcado",
+    device: "Dispositivo PPP",
+    observation: "Observación",
+    ipsecUnsupported:
+      "L2TP/IPsec no está soportado; solo L2TPv2 simple sobre UDP.",
+    applyWarning:
+      "Aplicar modifica el enlace activo. El cambio se revierte automáticamente si no se confirma dentro de la ventana.",
+    stageOk: "Proveedor guardado.",
+    applyOk: "Admitido con Safe Apply.",
+    idRequired:
+      "Se requiere el identificador del proveedor (minúsculas, dígitos, guion).",
+    linkRequired: "Se requiere la interfaz física.",
+    userRequired: "Se requiere el usuario.",
+    serverRequired: "L2TP requiere un servidor LNS.",
+    passwordRequired:
+      "Se necesita una contraseña para el primer guardado de un proveedor de túnel.",
+    idPattern:
+      "Identificador: minúsculas, dígitos, punto, guion, dos puntos o guion bajo.",
+  },
+
   nav: {
     ...en.nav,
     interfaces: "Interfaces",

@@ -205,6 +205,12 @@ func TestCIDRKinds_AreExhaustivelyRegistered(t *testing.T) {
 		"network.firewall.zone",
 		"network.nat.rule",
 		"network.dhcp.reservation",
+		// dhcp.subnet rows are intent-addressable: the object id is the
+		// subnet selector the compose consumes (the delete resolves by
+		// subnet), so the RBAC overlay validates the CIDR-shaped id
+		// instead of redacting it (live witness: rbac_redacted
+		// dhcp.subnet:198.51.200.0/24 hid every committed scope).
+		"dhcp.subnet",
 	}
 	for _, k := range want {
 		if _, ok := cidrKinds[k]; !ok {

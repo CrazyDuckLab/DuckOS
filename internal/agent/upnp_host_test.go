@@ -12,7 +12,6 @@ package agent
 
 import (
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -89,16 +88,8 @@ func (f *fakeUPnPSource) UntrustIface(iface string) {
 	f.untrusted = append(f.untrusted, iface)
 }
 
-type fakeUPnPAccess struct {
-	grant identity.Permission
-}
-
-func (f *fakeUPnPAccess) Authorize(_ string, p identity.Permission) (identity.User, error) {
-	if p == f.grant {
-		return identity.User{}, nil
-	}
-	return identity.User{}, errors.New("forbidden")
-}
+// fakeUPnPAccess lives in test_support_test.go so the
+// platform-neutral tests can use it too.
 
 func TestUPnPHost_StateRequiresObserve(t *testing.T) {
 	src := &fakeUPnPSource{}

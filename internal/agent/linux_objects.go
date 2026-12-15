@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +32,11 @@ var linuxObjectKinds = map[string]bool{
 	"ospf.area":             true,
 	"isis.area":             true,
 	"route.map":             true,
+	"routing.vrf":           true,
+	"routing.bfd":           true,
+	"routing.rpki":          true,
+	"routing.pim":           true,
+	"routing.vrrp":          true,
 }
 
 type linuxObjectRunner interface {
@@ -47,13 +54,56 @@ func (osLinuxObjectRunner) Run(ctx context.Context, name string, args ...string)
 func (osLinuxObjectRunner) ReadFile(path string) ([]byte, error)  { return os.ReadFile(path) }
 func (osLinuxObjectRunner) Glob(pattern string) ([]string, error) { return filepath.Glob(pattern) }
 
+// launcherObjectsRunner is the production runner: identical to the
+// os runner except that the nftables ruleset listing is served by
+// the privileged duck-nft-launcher over IPC instead of a direct nft
+// exec, which the zero-capability agent cannot perform.
+type launcherObjectsRunner struct{ osLinuxObjectRunner }
+
+func (launcherObjectsRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	if name == "nft" && len(args) == 3 && args[0] == "-j" && args[1] == "list" && args[2] == "ruleset" {
+		return nftClient().ListRulesetJSON()
+	}
+	return osLinuxObjectRunner{}.Run(ctx, name, args...)
+}
+
+func NewProductionLinuxObjectsHost() *LinuxObjectsHost {
+	return &LinuxObjectsHost{runner: launcherObjectsRunner{}}
+}
+
+// NewProductionLinuxObjectsHostWithPathspace is the managed-install
+// constructor: the FRR observer's vtysh MUST carry the pathspace flag
+// (`-N <pathspace>`), otherwise vtysh attaches to the default pathspace
+// where no DuckOS daemons run and every FRR-backed object observation
+// (route.map, bgp.peer, ospf.area, ...) fails with "failed to connect
+// to any daemons" (independent witness: outputs/codex-handoff-f94ed28
+// — the P034 page showed 0 rows on a stand whose running config HAD
+// the committed route-map).
+func NewProductionLinuxObjectsHostWithPathspace(pathspace string) *LinuxObjectsHost {
+	return &LinuxObjectsHost{runner: pathspaceObjectsRunner{pathspace: pathspace}}
+}
+
+// pathspaceObjectsRunner wraps the launcher runner and injects the
+// FRR pathspace flag into vtysh invocations.
+type pathspaceObjectsRunner struct {
+	launcherObjectsRunner
+	pathspace string
+}
+
+func (r pathspaceObjectsRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	if name == "vtysh" && len(args) >= 2 && args[0] == "-c" {
+		return r.launcherObjectsRunner.Run(ctx, name, append([]string{"-N", r.pathspace}, args...)...)
+	}
+	return r.launcherObjectsRunner.Run(ctx, name, args...)
+}
+
 type LinuxObjectsHost struct {
 	runner linuxObjectRunner
 }
 
 func NewLinuxObjectsHost(r linuxObjectRunner) *LinuxObjectsHost {
 	if r == nil {
-		r = osLinuxObjectRunner{}
+		r = launcherObjectsRunner{}
 	}
 	return &LinuxObjectsHost{runner: r}
 }
@@ -103,10 +153,15 @@ func (h *LinuxObjectsHost) list(ctx context.Context, kind string) ([]object.View
 	case "network.lease":
 		return h.leaseObjects()
 	case "dns.zone":
-		return h.dnsmasqObjects(kind, "server=", "address=", "local=")
+		// host-record= carries the managed A/AAAA records (Render writes
+		// one per Record); without it the scopes page listed zero
+		// committed records (live witness: the independent observation
+		// test fed the real Render output and got an empty list).
+		return h.dnsmasqObjects(kind, "host-record=", "server=", "address=", "local=")
 	case "dhcp.subnet":
-		return h.dnsmasqObjects(kind, "dhcp-range=")
-	case "bgp.peer", "ospf.area", "isis.area", "route.map":
+		return h.dhcpSubnetObjects()
+	case "bgp.peer", "ospf.area", "isis.area", "route.map",
+		"routing.vrf", "routing.bfd", "routing.rpki", "routing.pim", "routing.vrrp":
 		return h.frrObjects(ctx, kind)
 	default:
 		return nil, errors.New("unsupported Linux object kind")
@@ -114,6 +169,10 @@ func (h *LinuxObjectsHost) list(ctx context.Context, kind string) ([]object.View
 }
 
 func (h *LinuxObjectsHost) nftObjects(ctx context.Context, kind, needle string) ([]object.ViewObject, error) {
+	// The production runner (launcherObjectsRunner) serves this read
+	// through the privileged duck-nft-launcher: the zero-capability
+	// agent cannot exec nft directly (BETA.3 remediation). Tests
+	// inject fake runners at the same seam.
 	data, err := h.runner.Run(ctx, "nft", "-j", "list", "ruleset")
 	if err != nil {
 		return nil, errors.New("nftables runtime is unavailable")
@@ -165,7 +224,14 @@ func collectNFTObjects(kind string, v any, needle string) []object.ViewObject {
 }
 
 func (h *LinuxObjectsHost) leaseObjects() ([]object.ViewObject, error) {
-	paths := []string{"/var/lib/misc/dnsmasq.leases", "/var/lib/dnsmasq/dnsmasq.leases", "/var/lib/NetworkManager/dnsmasq.leases"}
+	// The managed dnsmasq lease file FIRST: the Safe Apply render
+	// points dhcp-leasefile at /var/lib/duckos-dnsmasq/leases, so the
+	// generic network.lease source read only legacy Debian paths and
+	// reported "DHCP lease source is unavailable" on a managed install
+	// (live witness: the independent observation test with the managed
+	// lease file returned nothing). The legacy paths stay as fallbacks
+	// for hosts where the product does not own the DNS service.
+	paths := []string{"/var/lib/duckos-dnsmasq/leases", "/var/lib/misc/dnsmasq.leases", "/var/lib/dnsmasq/dnsmasq.leases", "/var/lib/NetworkManager/dnsmasq.leases"}
 	var found bool
 	var out []object.ViewObject
 	for _, p := range paths {
@@ -196,10 +262,37 @@ func (h *LinuxObjectsHost) leaseObjects() ([]object.ViewObject, error) {
 }
 
 func (h *LinuxObjectsHost) dnsmasqObjects(kind string, prefixes ...string) ([]object.ViewObject, error) {
-	files, _ := h.runner.Glob("/etc/dnsmasq.d/*.conf")
+	lines, err := h.dnsmasqLines(prefixes...)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]object.ViewObject, 0, len(lines))
+	for _, l := range lines {
+		out = append(out, linuxObservedObject(kind, shortHash(l.line), map[string]any{"line": scrubConfigLine(l.line), "source": l.source}))
+	}
+	return out, nil
+}
+
+// dnsmasqLine is one non-comment config line that matched a prefix.
+type dnsmasqLine struct {
+	line   string
+	source string
+}
+
+// dnsmasqLines reads the configuration the service actually consumes:
+// the managed artifact /etc/duckos-dnsmasq/dnsmasq.conf (the Safe Apply
+// swaps write it; the unit's ExecStart points at it). The legacy
+// /etc/dnsmasq.d scan stays as a fallback. Reading only /etc/dnsmasq.d
+// made every committed scope invisible on the scopes page — the page
+// showed "0 of 0" while the managed artifact carried the serving
+// dhcp-range lines (live witness on duck-lab-a).
+func (h *LinuxObjectsHost) dnsmasqLines(prefixes ...string) ([]dnsmasqLine, error) {
+	files := []string{"/etc/duckos-dnsmasq/dnsmasq.conf"}
+	legacy, _ := h.runner.Glob("/etc/dnsmasq.d/*.conf")
+	files = append(files, legacy...)
 	files = append(files, "/etc/dnsmasq.conf")
 	var found bool
-	var out []object.ViewObject
+	var out []dnsmasqLine
 	for _, p := range files {
 		data, err := h.runner.ReadFile(p)
 		if err != nil {
@@ -213,7 +306,7 @@ func (h *LinuxObjectsHost) dnsmasqObjects(kind string, prefixes ...string) ([]ob
 			}
 			for _, pref := range prefixes {
 				if strings.HasPrefix(line, pref) {
-					out = append(out, linuxObservedObject(kind, shortHash(line), map[string]any{"line": scrubConfigLine(line), "source": p}))
+					out = append(out, dnsmasqLine{line: line, source: p})
 					break
 				}
 			}
@@ -225,7 +318,99 @@ func (h *LinuxObjectsHost) dnsmasqObjects(kind string, prefixes ...string) ([]ob
 	return out, nil
 }
 
+// dhcpSubnetObjects renders the managed dhcp-range lines as
+// intent-addressable rows. The row id IS the subnet selector the
+// dhcp.subnet delete path consumes (api/config_intent.go: the delete's
+// object id is the subnet), and the desired carries the parsed range so
+// the edit dialog prefills from the serving state. Hash-id rows with
+// no desired made the row-level delete impossible (the compose resolved
+// nothing by the line hash) and the edit seed empty (live witness on
+// duck-lab-a: the scopes page listed the committed scope with
+// observe-only permissions and no usable row identity).
+func (h *LinuxObjectsHost) dhcpSubnetObjects() ([]object.ViewObject, error) {
+	lines, err := h.dnsmasqLines("dhcp-range=")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]object.ViewObject, 0, len(lines))
+	for _, l := range lines {
+		subnet, desired, ok := parseDhcpRange(l.line)
+		if !ok {
+			continue
+		}
+		out = append(out, object.ViewObject{
+			Ref:              object.ObjectRef{Kind: "dhcp.subnet", ID: subnet},
+			DisplayName:      subnet,
+			Desired:          desired,
+			Observed:         map[string]any{"line": scrubConfigLine(l.line), "source": l.source},
+			Availability:     object.Available,
+			SupportedActions: object.SupportedActions{"observe", "configure"},
+			Permissions:      object.PermissionSet{Observe: true, Configure: true, Delete: true},
+		})
+	}
+	return out, nil
+}
+
+// parseDhcpRange extracts the intent identity from a dnsmasq dhcp-range
+// line. The managed render is
+//
+//	dhcp-range=set:<iface>,<start>,<end>,<netmask>,<lease>s
+//
+// legacy tag/untagged shapes degrade to a /24 when the mask is absent.
+// The returned id is the masked subnet prefix — the exact selector the
+// dhcp.subnet compose consumes.
+func parseDhcpRange(line string) (string, map[string]any, bool) {
+	rest := strings.TrimPrefix(line, "dhcp-range=")
+	fields := strings.Split(rest, ",")
+	// Drop the set:<tag> / tag:<tag> selector field.
+	if len(fields) > 0 && (strings.HasPrefix(fields[0], "set:") || strings.HasPrefix(fields[0], "tag:")) {
+		fields = fields[1:]
+	}
+	if len(fields) < 2 {
+		return "", nil, false
+	}
+	start, err := netip.ParseAddr(fields[0])
+	if err != nil || !start.IsValid() || !start.Is4() {
+		return "", nil, false
+	}
+	end, err := netip.ParseAddr(fields[1])
+	if err != nil || !end.IsValid() {
+		return "", nil, false
+	}
+	bits := 24
+	if len(fields) >= 3 {
+		mask, mErr := netip.ParseAddr(fields[2])
+		if mErr == nil && mask.IsValid() && mask.Is4() {
+			bits = 0
+			for _, by := range mask.As4() {
+				for i := 7; i >= 0; i-- {
+					if by&(1<<uint(i)) != 0 {
+						bits++
+					}
+				}
+			}
+		}
+	}
+	subnet := netip.PrefixFrom(start, bits).Masked()
+	lease := 3600
+	if len(fields) >= 4 {
+		if n, lErr := strconv.Atoi(strings.TrimSuffix(fields[3], "s")); lErr == nil && n > 0 {
+			lease = n
+		}
+	}
+	desired := map[string]any{
+		"subnet":       subnet.String(),
+		"rangeStart":   fields[0],
+		"rangeEnd":     fields[1],
+		"leaseSeconds": lease,
+	}
+	return subnet.String(), desired, true
+}
+
 func (h *LinuxObjectsHost) frrObjects(ctx context.Context, kind string) ([]object.ViewObject, error) {
+	if kind == "routing.vrrp" {
+		return h.keepalivedObjects(kind)
+	}
 	data, err := h.runner.Run(ctx, "vtysh", "-c", "show running-config")
 	if err != nil {
 		return nil, errors.New("FRR runtime observation is unavailable")
@@ -236,7 +421,37 @@ func (h *LinuxObjectsHost) frrObjects(ctx context.Context, kind string) ([]objec
 	lines := relevantFRRLines(kind, string(data))
 	out := make([]object.ViewObject, 0, len(lines))
 	for _, line := range lines {
-		out = append(out, linuxObservedObject(kind, shortHash(line), map[string]any{"line": scrubConfigLine(line), "source": "frr"}))
+		out = append(out, frrConfigurableObject(kind, shortHash(line), map[string]any{"line": scrubConfigLine(line), "source": "frr"}))
+	}
+	return out, nil
+}
+
+// keepalivedObjects reads the keepalived configuration (VRRP) from
+// its well-known path. keepalived is not FRR; this is the honest
+// observation source for VRRP evidence.
+func (h *LinuxObjectsHost) keepalivedObjects(kind string) ([]object.ViewObject, error) {
+	data, err := h.runner.ReadFile("/etc/keepalived/keepalived.conf")
+	if err != nil {
+		return nil, errors.New("keepalived configuration is unavailable")
+	}
+	var inVRRP bool
+	out := []object.ViewObject{}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "vrrp_instance ") {
+			inVRRP = true
+			out = append(out, linuxObservedObject(kind, shortHash(line), map[string]any{"line": line, "source": "keepalived"}))
+			continue
+		}
+		if inVRRP {
+			if line == "}" {
+				inVRRP = false
+				continue
+			}
+			if line != "" && !strings.HasPrefix(line, "!") {
+				out = append(out, linuxObservedObject(kind, shortHash(line), map[string]any{"line": scrubConfigLine(line), "source": "keepalived"}))
+			}
+		}
 	}
 	return out, nil
 }
@@ -254,6 +469,18 @@ func relevantFRRLines(kind, data string) []string {
 			out = append(out, line)
 		case kind == "route.map" && strings.HasPrefix(line, "route-map "):
 			out = append(out, line)
+		case kind == "routing.vrf" && (strings.HasPrefix(line, "vrf ") || strings.HasPrefix(line, "address-family ")):
+			out = append(out, line)
+		case kind == "routing.bfd" && (strings.HasPrefix(line, "bfd") || strings.Contains(line, "detect-multiplier") || strings.HasPrefix(line, " peer ")):
+			out = append(out, line)
+		case kind == "routing.rpki" && (strings.HasPrefix(line, "rpki") || strings.HasPrefix(line, "rtr ")):
+			out = append(out, line)
+		case kind == "routing.pim" && (strings.HasPrefix(line, "pim") || strings.Contains(line, "pim sm") || strings.HasPrefix(line, "rp address")):
+			out = append(out, line)
+		case kind == "routing.vrrp":
+			// keepalived is not FRR; VRRP observation comes from the
+			// keepalived config if present, not vtysh.
+			out = append(out, line)
 		}
 	}
 	return out
@@ -268,6 +495,23 @@ func linuxObservedObject(kind, id string, observed any) object.ViewObject {
 		SupportedActions: object.SupportedActions{"observe"},
 		Permissions:      object.PermissionSet{Observe: true},
 	}
+}
+
+// frrConfigurableObject is an observed FRR stanza the dashboard can
+// edit THROUGH THE FRR TRANSACTION CHANNEL (the bgp.peer and route.map
+// bindings merge the operator's change into the stored config and
+// apply it server-side). The rows therefore advertise configure (and
+// delete) so the objects page renders the Create/Edit affordances the
+// binding actually serves — observe-only rows hid the toolbar Create
+// once the pathspace fix made the observation work (live witness:
+// outputs/codex-handoff-f94ed28 final campaign, P034 with a committed
+// stanza). The read itself stays observe-scoped: the observed payload
+// never carries secrets (the status scrub runs before the lister).
+func frrConfigurableObject(kind, id string, observed any) object.ViewObject {
+	v := linuxObservedObject(kind, id, observed)
+	v.SupportedActions = object.SupportedActions{"observe", "edit", "delete"}
+	v.Permissions = object.PermissionSet{Observe: true, Configure: true, Delete: true}
+	return v
 }
 
 func writeLinuxObjectsJSON(w http.ResponseWriter, status int, payload any) {

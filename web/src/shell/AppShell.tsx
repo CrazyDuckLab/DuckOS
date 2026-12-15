@@ -26,8 +26,8 @@ import {
   LOCALES,
 } from "../i18n/messages";
 import type { InspectorObject } from "../state/store";
-import { DuckMark } from "../brand/DuckMark";
-import { Icon } from "../icons";
+import { RailIcon } from "./RailIcon";
+import { Icon, BrandMark } from "../icons";
 import {
   EASY_NAV,
   FULL_GROUPS,
@@ -45,11 +45,14 @@ import type { HealthPayload } from "../api/client";
 import type { Overview } from "../../../shared/api/types";
 import {
   initialPrefs,
+  loadPersisted,
+  persist,
   PrefsContext,
   prefsReducer,
   type HealthSummary,
 } from "../state/store";
 import { v4t } from "../i18n/v4-strings";
+import { pageName, pageQuestion } from "../i18n/page-strings";
 import { chipTone, chipLabelKey, deriveHealth } from "../state/health";
 
 export interface AppShellProps {
@@ -218,17 +221,34 @@ function setHtmlTheme(t: "light" | "dark"): void {
   document.documentElement.setAttribute("data-theme", t);
 }
 
+/** Operator's appearance preference. "system" follows the OS. */
+export type ThemePref = "light" | "dark" | "system";
+
+/** Resolve a preference to a concrete appearance. The resolved value is
+ * what the DOM carries (data-theme) so every legacy token layer keeps
+ * working; the preference itself rides along on data-theme-pref. */
+function resolveThemePref(pref: ThemePref): "light" | "dark" {
+  if (pref !== "system") return pref;
+  if (typeof window === "undefined" || !window.matchMedia) return "light";
+  try {
+    return window.matchMedia("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light";
+  } catch {
+    return "light";
+  }
+}
+
+function setHtmlThemePref(pref: ThemePref): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.setAttribute("data-theme-pref", pref);
+}
+
 function setHtmlLocale(l: Locale): void {
   if (typeof document === "undefined") return;
   document.documentElement.setAttribute("data-locale", l);
-}
-
-function persistPrefs(p: { theme: "light" | "dark"; locale: Locale }): void {
-  try {
-    window.localStorage.setItem("duckos.v1.prefs.v1", JSON.stringify(p));
-  } catch {
-    /* swallow */
-  }
+  // Screen readers need the real language, not just a styling hook.
+  document.documentElement.lang = l;
 }
 
 export function AppShell(props: AppShellProps) {
@@ -256,7 +276,24 @@ export function AppShell(props: AppShellProps) {
       }
     });
 
-  /* listen to hash changes when we're self-managing the route */
+  // The mobile drawer always shows labels, independent of desktop preferences.
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [mobile, setMobile] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      !!window.matchMedia?.("(max-width: 920px)").matches,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia?.("(max-width: 920px)");
+    if (!mq) return;
+    const update = () => {
+      setMobile(mq.matches);
+      setDrawerOpen(false);
+    };
+    mq.addEventListener?.("change", update);
+    return () => mq.removeEventListener?.("change", update);
+  }, []);
+
   useEffect(() => {
     if (navigateProp) return; // parent owns navigation
     function readHash() {
@@ -286,34 +323,56 @@ export function AppShell(props: AppShellProps) {
 
   const [state, dispatch] = useReducer(reducer, initial);
 
+  /* Operator preferences live in the durable prefs store (locale, mode,
+   * theme incl. "system", sidebar collapse). The legacy reducer keeps
+   * only runtime observation state. */
+  const prefsState = useReducer(prefsReducer, initialPrefs, (base) => {
+    /* Restore the operator's durable choices at reducer init time, not in
+     * an effect: under StrictMode the persist effect re-runs on the second
+     * mount and would clobber the stored values with defaults before a
+     * load effect could re-read them. */
+    const persisted = loadPersisted();
+    return persisted ? { ...base, ...persisted } : base;
+  });
+  const prefs = prefsState[0];
+  const compact = !mobile && prefs.sidebarCollapsed;
+  const prefsDispatch = prefsState[1];
+  const themePref: ThemePref = prefs.theme;
+  const [systemDark, setSystemDark] = useState<boolean>(
+    () => resolveThemePref("system") === "dark",
+  );
+
   useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem("duckos.v1.prefs.v1");
-      if (!raw) return;
-      const persisted = JSON.parse(raw) as {
-        theme?: "light" | "dark";
-        locale?: Locale;
-      };
-      if (persisted.theme === "light" || persisted.theme === "dark") {
-        dispatch({ type: "setTheme", theme: persisted.theme });
-        setHtmlTheme(persisted.theme);
-      }
-      if (
-        persisted.locale === "en" ||
-        persisted.locale === "ru" ||
-        persisted.locale === "de" ||
-        persisted.locale === "es"
-      ) {
-        dispatch({ type: "setLocale", locale: persisted.locale });
-        setHtmlLocale(persisted.locale);
-      }
-    } catch {
-      /* ignore corrupted prefs */
-    }
+    /* Durable prefs are restored in the reducer initializer above; this
+     * effect only mirrors the locale into the legacy reducer and the
+     * document for non-React consumers. */
+    dispatch({ type: "setLocale", locale: prefs.locale });
+    setHtmlLocale(prefs.locale);
+  }, [prefs.locale]);
+  useEffect(() => {
+    persist(prefs);
+  }, [prefs]);
+
+  /* Follow the OS appearance while the preference is "system". */
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    setSystemDark(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
   }, []);
 
   const locale = state.locale;
-  const theme = state.theme;
+  useEffect(() => {
+    document.title = "DuckOS · " + pageName(locale, page);
+  }, [locale, page]);
+  const theme: "light" | "dark" =
+    themePref === "system" ? (systemDark ? "dark" : "light") : themePref;
+  useEffect(() => {
+    setHtmlTheme(theme);
+    setHtmlThemePref(themePref);
+  }, [theme, themePref]);
   const mode: "easy" | "full" = page.section === "easy" ? "easy" : "full";
 
   /* health chip */
@@ -409,6 +468,11 @@ export function AppShell(props: AppShellProps) {
         e.preventDefault();
         dispatch({ type: "openSearch" });
       } else if (e.key === "Escape") {
+        if (drawerOpen) {
+          setDrawerOpen(false);
+          document.querySelector<HTMLButtonElement>(".duck-menu-btn")?.focus();
+          return;
+        }
         // Priority: Inspector first (if open), then search.
         if (state.inspection) {
           dispatch({ type: "closeInspector" });
@@ -423,33 +487,29 @@ export function AppShell(props: AppShellProps) {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [page.id, state.inspection]);
+  }, [page.id, state.inspection, drawerOpen]);
 
-  const changeLocale = useCallback(
-    (next: Locale) => {
-      dispatch({ type: "setLocale", locale: next });
-      setHtmlLocale(next);
-      persistPrefs({ theme: state.theme, locale: next });
-    },
-    [state.theme],
-  );
+  const changeLocale = useCallback((next: Locale) => {
+    dispatch({ type: "setLocale", locale: next });
+    prefsDispatch({ type: "setLocale", locale: next });
+    setHtmlLocale(next);
+  }, []);
 
-  const changeTheme = useCallback(() => {
-    const next = theme === "dark" ? "light" : "dark";
-    dispatch({ type: "setTheme", theme: next });
-    setHtmlTheme(next);
-    persistPrefs({ theme: next, locale });
-  }, [theme, locale]);
+  const changeTheme = useCallback((next: ThemePref) => {
+    prefsDispatch({ type: "setTheme", theme: next });
+    dispatch({ type: "setTheme", theme: resolveThemePref(next) });
+  }, []);
+
+  const [collapseGroupsSignal, setCollapseGroupsSignal] = useState(0);
 
   const onSelectRoute = useCallback(
     (r: string) => {
       navigate(r);
+      setDrawerOpen(false);
       dispatch({ type: "closeSearch" });
     },
     [navigate],
   );
-
-  const prefsState = useReducer(prefsReducer, initialPrefs);
 
   return (
     <PrefsContext.Provider
@@ -459,6 +519,11 @@ export function AppShell(props: AppShellProps) {
         className="duck-shell"
         data-mode={mode}
         data-theme={theme}
+        data-theme-pref={themePref}
+        data-sidebar={drawerOpen ? "open" : undefined}
+        data-sidebar-collapsed={
+          mode === "easy" ? undefined : compact ? "true" : "false"
+        }
         data-locale={locale}
       >
         <a href="#duck-main" className="duck-skip">
@@ -477,13 +542,19 @@ export function AppShell(props: AppShellProps) {
           onOpenInspector={() =>
             dispatch({ type: "openInspector", pageId: page.id })
           }
-          onToggleTheme={changeTheme}
+          themePref={themePref}
+          onSetThemePref={changeTheme}
+          onOpenMenu={() => setDrawerOpen(true)}
           onChangeLocale={changeLocale}
           onSetMode={(m) => {
             const target = m === "easy" ? "/easy/home" : "/system/overview";
             onSelectRoute(target);
           }}
           onSignOut={signOut}
+          onHome={() => {
+            setCollapseGroupsSignal((value) => value + 1);
+            onSelectRoute("/system/overview");
+          }}
           onSelectRoute={onSelectRoute}
         />
 
@@ -491,10 +562,39 @@ export function AppShell(props: AppShellProps) {
           locale={locale}
           mode={mode}
           page={page}
+          client={client}
+          health={deriveHealth({
+            health: state.healthFetch,
+            doctor: state.doctor,
+            overview: state.overviewFetch,
+          })}
+          sidebarCollapsed={compact}
+          collapseGroupsSignal={collapseGroupsSignal}
+          onToggleSidebar={() => prefsDispatch({ type: "toggleSidebar" })}
+          onCloseDrawer={() => setDrawerOpen(false)}
           onSelectRoute={onSelectRoute}
         />
+        {drawerOpen && (
+          <button
+            type="button"
+            className="duck-drawer-scrim"
+            aria-label={v4t(locale, "nav.closeMenu")}
+            onClick={() => setDrawerOpen(false)}
+          />
+        )}
 
         <main className="duck-main" id="duck-main" tabIndex={-1}>
+          <div className="duck-pagebar">
+            <nav className="duck-pagebar-crumb" aria-label="Breadcrumb">
+              <span>
+                {page.section === "easy"
+                  ? v4t(locale, "topbar.modeEasy")
+                  : v4t(locale, `rail.${v4GroupFor(page.section) ?? "system"}`)}
+              </span>
+              <span aria-hidden="true">›</span>
+              <span aria-current="page">{pageName(locale, page)}</span>
+            </nav>
+          </div>
           {renderRoute ? renderRoute(route, navigate) : children}
         </main>
 
@@ -597,26 +697,38 @@ function TopBar(props: {
   overviewFetch: FetchResult<Overview> | null;
   onOpenSearch: () => void;
   onOpenInspector: () => void;
-  onToggleTheme: () => void;
+  themePref: ThemePref;
+  onSetThemePref: (pref: ThemePref) => void;
+  onOpenMenu: () => void;
   onChangeLocale: (l: Locale) => void;
   onSetMode: (m: "easy" | "full") => void;
   onSignOut: () => void;
+  onHome: () => void;
   onSelectRoute: (r: string) => void;
 }) {
   const { locale } = props;
   return (
     <header className="duck-topbar" role="banner">
+      <button
+        type="button"
+        className="duck-tool duck-menu-btn"
+        aria-label={v4t(locale, "nav.openMenu")}
+        onClick={props.onOpenMenu}
+      >
+        <Icon name="menu" size={18} />
+        <span className="duck-tooltip">{v4t(locale, "nav.openMenu")}</span>
+      </button>
       <a
         className="duck-brand"
         href="#/system/overview"
         onClick={(e) => {
           e.preventDefault();
-          props.onSelectRoute("/system/overview");
+          props.onHome();
         }}
         aria-label="DuckOS home"
       >
         <span className="duck-mark" aria-hidden="true">
-          <DuckMark size={30} />
+          <BrandMark size={28} />
         </span>
         <span>
           DuckOS
@@ -710,17 +822,29 @@ function TopBar(props: {
           </span>
         </button>
 
-        <button
-          type="button"
-          className="duck-tool"
+        <div
+          className="duck-theme-seg"
+          role="group"
           aria-label={v4t(locale, "topbar.themeToggle")}
-          onClick={props.onToggleTheme}
         >
-          <Icon name={props.theme === "dark" ? "sun" : "moon"} size={18} />
-          <span className="duck-tooltip">
-            {v4t(locale, "topbar.themeToggle")}
-          </span>
-        </button>
+          {(
+            [
+              { pref: "light", icon: "sun", key: "topbar.themeLight" },
+              { pref: "system", icon: "auto", key: "topbar.themeSystem" },
+              { pref: "dark", icon: "moon", key: "topbar.themeDark" },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.pref}
+              type="button"
+              aria-pressed={props.themePref === opt.pref}
+              aria-label={v4t(locale, opt.key)}
+              onClick={() => props.onSetThemePref(opt.pref)}
+            >
+              <Icon name={opt.icon} size={16} />
+            </button>
+          ))}
+        </div>
 
         <label
           className="duck-tool"
@@ -800,22 +924,34 @@ function SideRail({
   locale,
   mode,
   page,
+  client,
+  health,
+  sidebarCollapsed,
+  collapseGroupsSignal,
+  onToggleSidebar,
+  onCloseDrawer,
   onSelectRoute,
 }: {
   locale: Locale;
   mode: "easy" | "full";
   page: PageMeta;
+  client?: APIClient;
+  health: ReturnType<typeof deriveHealth>;
+  sidebarCollapsed: boolean;
+  collapseGroupsSignal: number;
+  onToggleSidebar: () => void;
+  onCloseDrawer: () => void;
   onSelectRoute: (r: string) => void;
 }) {
   // Collapsible Full-Mode nav. State persists per group key
   // in localStorage so the rail remembers which thematic groups
-  // the operator has expanded across sessions. The current
-  // page's group is always auto-expanded.
+  // the operator has expanded across sessions. Brand navigation
+  // explicitly clears expansion, including when already on Dashboard.
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(
     () => {
       if (typeof window === "undefined") return {};
       try {
-        const raw = window.localStorage.getItem("duckos.rail.expanded");
+        const raw = window.localStorage.getItem("duckos.rail.expanded.v2");
         if (!raw) return {};
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === "object") {
@@ -827,16 +963,27 @@ function SideRail({
       return {};
     },
   );
-  const toggleGroup = (key: string) => {
+  useEffect(() => {
+    if (collapseGroupsSignal === 0) return;
+    setExpandedGroups({});
+    try {
+      window.localStorage.setItem("duckos.rail.expanded.v2", "{}");
+    } catch {
+      /* Navigation remains usable when storage is unavailable. */
+    }
+  }, [collapseGroupsSignal]);
+  const toggleGroup = (key: string, currentIsOpen: boolean) => {
     setExpandedGroups((prev) => {
       const next = {
         ...prev,
-        [key]: prev[key] === undefined ? false : !prev[key],
+        // Store the visual inverse; "undefined" (the collapsed default)
+        // must expand on first click, not collapse a second time.
+        [key]: !currentIsOpen,
       };
       if (typeof window !== "undefined") {
         try {
           window.localStorage.setItem(
-            "duckos.rail.expanded",
+            "duckos.rail.expanded.v2",
             JSON.stringify(next),
           );
         } catch {
@@ -859,56 +1006,181 @@ function SideRail({
   }
 
   return (
-    <nav className="duck-rail" aria-label={v4t(locale, "shell.primaryNav")}>
-      {FULL_GROUPS.map((g) => {
-        const pages: PageMeta[] = [];
-        for (const sid of g.sectionIds) {
-          pages.push(...pagesBySection(sid));
-        }
-        if (pages.length === 0) return null;
-        const containsCurrent = pages.some((p) => p.id === page.id);
-        const stored = expandedGroups[g.key];
-        // Auto-expand the group that contains the current page;
-        // otherwise fall back to the stored preference; the very
-        // first render defaults to expanded.
-        const isOpen = containsCurrent || stored === undefined ? true : stored;
-        return (
-          <div
-            className={`duck-rail-group${isOpen ? "" : " duck-rail-group-collapsed"}`}
-            key={g.key}
-            data-rail-group={g.key}
-          >
-            <button
-              type="button"
-              className="duck-rail-group-label"
-              aria-expanded={isOpen}
-              onClick={() => toggleGroup(g.key)}
+    <nav
+      className="duck-rail"
+      aria-label={v4t(locale, "shell.primaryNav")}
+      data-collapsed={sidebarCollapsed ? "true" : "false"}
+    >
+      <div className="duck-rail-head">
+        <button
+          type="button"
+          className="duck-rail-close"
+          aria-label={v4t(locale, "nav.closeMenu")}
+          onClick={onCloseDrawer}
+        >
+          <Icon name="close" size={16} />
+        </button>
+      </div>
+      <div className="duck-rail-sections">
+        {FULL_GROUPS.map((g) => {
+          const pages: PageMeta[] = [];
+          for (const sid of g.sectionIds) {
+            pages.push(...pagesBySection(sid));
+          }
+          if (pages.length === 0) return null;
+          const stored = expandedGroups[g.key];
+          // Pure manual expansion: groups ship collapsed and stay collapsed
+          // unless the operator unfolds them — navigating (even via the
+          // brand link to the dashboard) never pops a group open.
+          const isOpen = !sidebarCollapsed && stored === true;
+          const label = v4t(locale, `rail.${g.key}`);
+          return (
+            <div
+              className={`duck-rail-group${isOpen ? "" : " duck-rail-group-collapsed"}`}
+              key={g.key}
+              data-rail-group={g.key}
             >
-              <span className="duck-rail-group-caret" aria-hidden="true">
-                {isOpen ? "▾" : "▸"}
-              </span>
-              {v4t(locale, `rail.${g.key}`)}
-            </button>
-            {isOpen &&
-              pages.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className="duck-rail-item"
-                  aria-current={page.id === p.id ? "page" : undefined}
-                  onClick={() => onSelectRoute(p.route)}
-                  title={p.name}
-                >
-                  <span className="duck-rail-icon">
-                    <Icon name={p.icon} size={18} />
-                  </span>
-                  <span className="duck-rail-name">{p.name}</span>
-                </button>
-              ))}
-          </div>
-        );
-      })}
+              <button
+                type="button"
+                className="duck-rail-group-label"
+                title={sidebarCollapsed ? label : undefined}
+                aria-label={label}
+                aria-current={
+                  g.sectionIds.includes(page.section) && !isOpen
+                    ? "true"
+                    : undefined
+                }
+                aria-expanded={isOpen}
+                onClick={() => {
+                  /* From the icon-only collapsed rail a group click should
+                   * read as "open this section": restore the full rail and
+                   * unfold the chosen group in one gesture. */
+                  if (sidebarCollapsed) onToggleSidebar();
+                  toggleGroup(g.key, sidebarCollapsed ? false : isOpen);
+                }}
+              >
+                <span className="duck-rail-group-caret" aria-hidden="true">
+                  <Icon name="chevron" size={13} />
+                </span>
+                <span className="duck-rail-group-icon" aria-hidden="true">
+                  <RailIcon name={g.icon} />
+                </span>
+                <span className="duck-rail-group-title">
+                  {v4t(locale, `rail.${g.key}`)}
+                </span>
+                <span className="duck-rail-group-count" aria-hidden="true">
+                  {pages.length}
+                </span>
+              </button>
+              {isOpen && (
+                <div className="duck-rail-group-items">
+                  {pages.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className="duck-rail-item"
+                      aria-current={page.id === p.id ? "page" : undefined}
+                      onClick={() => onSelectRoute(p.route)}
+                      title={pageName(locale, p)}
+                    >
+                      <span className="duck-rail-icon">
+                        <Icon name={p.icon} size={18} />
+                      </span>
+                      <span className="duck-rail-name">
+                        {pageName(locale, p)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <SidebarStatus locale={locale} client={client} health={health} />
+      <button
+        type="button"
+        className="duck-rail-collapse"
+        aria-expanded={!sidebarCollapsed}
+        title={v4t(
+          locale,
+          sidebarCollapsed ? "nav.expandSidebar" : "nav.collapseSidebar",
+        )}
+        aria-label={v4t(
+          locale,
+          sidebarCollapsed ? "nav.expandSidebar" : "nav.collapseSidebar",
+        )}
+        onClick={onToggleSidebar}
+      >
+        <RailIcon name="panel" />
+        <span className="duck-rail-name">
+          {v4t(
+            locale,
+            sidebarCollapsed ? "nav.expandSidebar" : "nav.collapseSidebar",
+          )}
+        </span>
+      </button>
     </nav>
+  );
+}
+
+/** Sidebar status summary: honest health + Safe Mode state. The
+ * watchdog endpoint is read on mount and refreshed on a bounded
+ * interval; an unavailable endpoint degrades to the health chip. */
+function SidebarStatus({
+  locale,
+  client,
+  health,
+}: {
+  locale: Locale;
+  client?: APIClient;
+  health: ReturnType<typeof deriveHealth>;
+}) {
+  const [safeMode, setSafeMode] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!client) return;
+    let cancelled = false;
+    const read = () => {
+      client
+        .fetchWatchdog()
+        .then((r) => {
+          if (cancelled || !r.ok) return;
+          const report = r.data as { safeMode?: boolean };
+          setSafeMode(Boolean(report.safeMode));
+        })
+        .catch(() => undefined);
+    };
+    read();
+    const t = window.setInterval(read, 30000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(t);
+    };
+  }, [client]);
+  const tone = safeMode === true ? "bad" : chipTone(health);
+  const label = v4t(
+    locale,
+    safeMode === true ? "nav.safemode" : chipLabelKey(health),
+  );
+  return (
+    <div
+      className="duck-rail-status"
+      role="status"
+      title={label}
+      aria-label={label}
+    >
+      <span
+        className="duck-rail-status-dot"
+        data-tone={tone}
+        aria-hidden="true"
+      />
+      <span className="duck-rail-name">{label}</span>
+      {safeMode === true && (
+        <span className="duck-rail-status-flag">
+          {v4t(locale, "nav.safemode")}
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -1257,7 +1529,7 @@ function InspectorDrawer({
   onClearSelection: () => void;
 }) {
   if (!open) return null;
-  const heading = selection?.displayName ?? page.name;
+  const heading = selection?.displayName ?? pageName(locale, page);
 
   return (
     <aside className="duck-drawer" role="complementary" aria-label="Inspector">
@@ -1308,7 +1580,7 @@ function InspectorDrawer({
         {selection ? (
           <>
             <p style={{ marginTop: 0, color: "var(--text-muted)" }}>
-              {page.question}
+              {pageQuestion(locale, page)}
             </p>
             <button
               type="button"

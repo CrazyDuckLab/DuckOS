@@ -59,6 +59,18 @@ func Open(source, live, state string) (*Service, error) {
 			s.Close()
 		}
 	}()
+	// Re-assert the installer contract (install.sh: root:root 0700) on
+	// every start. The unit carries CAP_CHOWN exactly for this: a dir
+	// whose ownership drifted (live witness on duck-lab-b: restore-live
+	// left duckos:duckos by a Nov-16 home-dir chown during lab work)
+	// would otherwise fail OpenRoot's owner check with a bare EACCES —
+	// the unit holds no CAP_DAC_OVERRIDE — and crash-loop on restart.
+	// The mode/privacy (0700) is preserved; nothing here widens access.
+	for _, dir := range []string{source, live, state} {
+		if err = assertRestoreRoot(dir); err != nil {
+			return nil, err
+		}
+	}
 	if s.source, err = openRoot(source); err != nil {
 		return nil, err
 	}

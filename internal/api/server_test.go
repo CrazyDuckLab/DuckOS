@@ -28,13 +28,14 @@ const testToken = "synthetic-test-token-not-a-real-credential-123456789"
 const testAssertionKey = "synthetic-agent-assertion-key-for-tests-123456"
 
 type testEngine struct {
-	failed      bool
-	calls       int
-	wgCalls     int
-	xrayCalls   int
-	lastWGToken string
-	lastXRToken string
-	lastToken   string
+	failed         bool
+	calls          int
+	wgCalls        int
+	xrayCalls      int
+	lastWGToken    string
+	lastXRToken    string
+	lastXRNodeCred string
+	lastToken      string
 }
 
 func (e *testEngine) Overview(context.Context) ([]byte, error) {
@@ -50,7 +51,7 @@ func (e *testEngine) Readiness(context.Context) (engine.ReadinessSnapshot, error
 func (e *testEngine) Config() *engine.Config {
 	return nil
 }
-func (e *testEngine) ObjectList(ctx context.Context, kind string, params object.CollectionParams) (object.Collection, error) {
+func (e *testEngine) ObjectList(ctx context.Context, token string, kind string, params object.CollectionParams) (object.Collection, error) {
 	return object.Collection{SnapshotID: "test", Complete: true, Items: []object.ViewObject{}}, nil
 }
 func (e *testEngine) Ready(context.Context) error {
@@ -73,25 +74,181 @@ func (e *testEngine) Topology(context.Context) (topology.Graph, error) {
 	}
 	return topology.NewBuilder(time.Now().Unix()).Snapshot(), nil
 }
-func (e *testEngine) MultiWAN(context.Context) (multiwan.Topology, map[string]multiwan.Selection, map[string]string, error) {
-	if e.failed {
-		return multiwan.Topology{}, nil, nil, errors.New("secret")
-	}
-	return multiwan.Topology{SchemaVersion: multiwan.SchemaVersion}, map[string]multiwan.Selection{}, map[string]string{}, nil
+func (e *testEngine) MultiWANProxy(context.Context, string, string, string, io.Reader) (int, []byte, string, error) {
+	return 503, []byte(`{"error":"not_wired"}`), "application/json", errors.New("not wired")
 }
-func (e *testEngine) QoS(context.Context) (qos.Status, error) {
+
+func (e *testEngine) Capabilities(context.Context) ([]byte, error) {
+	return nil, errors.New("not wired")
+}
+
+func (e *testEngine) History(context.Context) ([]byte, error) {
+	return nil, errors.New("not wired")
+}
+
+func (e *testEngine) Watchdog(context.Context, ...string) ([]byte, error) {
+	return nil, errors.New("not wired")
+}
+
+func (e *testEngine) SDWAN(context.Context) ([]byte, error) {
+	return nil, errors.New("not wired")
+}
+
+func (e *testEngine) LinkFacts(context.Context) ([]byte, error) {
+	return nil, errors.New("not wired")
+}
+
+func (e *testEngine) LinkTools(context.Context) ([]byte, error) {
+	return nil, errors.New("not wired")
+}
+
+func (e *testEngine) Conntrack(context.Context) ([]byte, error) {
+	return nil, errors.New("not wired")
+}
+
+func (e *testEngine) Explain(context.Context, string, string) ([]byte, error) {
+	return nil, errors.New("not wired")
+}
+
+func (e *testEngine) Time(context.Context) ([]byte, error) {
+	return nil, errors.New("not wired")
+}
+
+func (e *testEngine) TimeConfig(context.Context, []byte, []byte) ([]byte, error) {
+	return nil, errors.New("not wired")
+}
+
+func (e *testEngine) DiagJobs(context.Context) ([]byte, error) {
+	return nil, errors.New("not wired")
+}
+
+func (e *testEngine) DiagJobRun(context.Context, string, string, string) ([]byte, error) {
+	return nil, errors.New("not wired")
+}
+
+func (e *testEngine) NetToolRun(context.Context, string, string, string) ([]byte, error) {
+	return nil, errors.New("not wired")
+}
+
+func (e *testEngine) WebhooksProxy(context.Context, string, string, string, io.Reader) (int, []byte, string, error) {
+	return 503, nil, "", errors.New("not wired")
+}
+
+func (e *testEngine) RadiusProxy(context.Context, string, string, string, io.Reader) (int, []byte, string, error) {
+	return 503, nil, "", errors.New("not wired")
+}
+
+func (e *testEngine) IntCAProxy(context.Context, string, string, string, io.Reader) (int, []byte, string, error) {
+	return 503, nil, "", errors.New("not wired")
+}
+
+func (e *testEngine) AcmeProxy(context.Context, string, string, string, io.Reader) (int, []byte, string, error) {
+	return 503, nil, "", errors.New("not wired")
+}
+
+func (e *testEngine) PortSecurityProxy(context.Context, string, string, string, io.Reader) (int, []byte, string, error) {
+	return 503, nil, "", errors.New("not wired")
+}
+
+func (e *testEngine) AcmeChallengeAnswer(context.Context, string) (string, bool) {
+	return "", false
+}
+
+func (e *testEngine) NAT66(context.Context) ([]byte, error) {
+	return nil, errors.New("not wired")
+}
+
+func (e *testEngine) ExternalTunnels(context.Context) ([]byte, error) {
+	return nil, errors.New("not wired")
+}
+
+func (e *testEngine) AcceptanceRun(context.Context, string) ([]byte, error) {
+	return nil, errors.New("not wired")
+}
+
+func (e *testEngine) Acceptance(context.Context) ([]byte, error) {
+	return nil, errors.New("not wired")
+}
+
+func (e *testEngine) DDNSProxy(context.Context, string, string, string, io.Reader) (int, []byte, string, error) {
+	return 503, nil, "", errors.New("not wired")
+}
+
+func (e *testEngine) WatchdogExitSafeMode(context.Context, ...string) (int, []byte, error) {
+	return 503, []byte(`{"code":"watchdog_not_wired"}`), nil
+}
+
+func (e *testEngine) Modems(context.Context) ([]byte, error) {
+	return nil, errors.New("not wired")
+}
+
+func (e *testEngine) HotelProxy(context.Context, string, string, string, io.Reader) (int, []byte, string, error) {
+	return 503, []byte(`{"error":"not_wired"}`), "application/json", errors.New("not wired")
+}
+
+func (e *testEngine) VxlanProxy(context.Context, string, string, string, io.Reader) (int, []byte, string, error) {
+	return 503, []byte(`{"error":"not_wired"}`), "application/json", errors.New("not wired")
+}
+
+func (e *testEngine) CellularProxy(_ context.Context, _, path, _ string, _ io.Reader) (int, []byte, string, error) {
+	switch path {
+	case "/api/v1/cellular":
+		return 200, []byte(`{"schemaVersion":"1","supported":false,"reason":"no modem present"}`), "application/json", nil
+	case "/api/v1/cellular/plan":
+		return 200, []byte(`{"status":"ok","profiles":1}`), "application/json", nil
+	case "/api/v1/cellular/connect", "/api/v1/cellular/disconnect":
+		return 200, []byte(`{"schemaVersion":"1","supported":true,"state":"idle"}`), "application/json", nil
+	}
+	return 404, nil, "application/json", nil
+}
+
+func (e *testEngine) WifiProxy(_ context.Context, _, path, _ string, _ io.Reader) (int, []byte, string, error) {
+	switch path {
+	case "/api/v1/wifi":
+		return 200, []byte(`{"topology":{"schemaVersion":"1","aps":[],"generated":0},"health":{},"stations":{},"capability":{"supported":false},"probedAt":0}`), "application/json", nil
+	case "/api/v1/wifi/topology":
+		return 200, []byte(`{"status":"ok","aps":1}`), "application/json", nil
+	case "/api/v1/wifi/apply":
+		return 200, []byte(`{"topology":{"schemaVersion":"1","aps":[]},"health":{}}`), "application/json", nil
+	}
+	return 404, nil, "application/json", nil
+}
+
+func (e *testEngine) PortalProxy(context.Context, string, string, string, io.Reader) (int, []byte, string, error) {
+	return 503, []byte(`{"error":"not_wired"}`), "application/json", errors.New("not wired")
+}
+
+func (e *testEngine) MultiWAN(context.Context) (multiwan.Topology, map[string]multiwan.Selection, map[string]string, map[string]multiwan.ProbeQuality, error) {
+	if e.failed {
+		return multiwan.Topology{}, nil, nil, nil, errors.New("secret")
+	}
+	return multiwan.Topology{SchemaVersion: multiwan.SchemaVersion}, map[string]multiwan.Selection{}, map[string]string{}, map[string]multiwan.ProbeQuality{}, nil
+}
+func (e *testEngine) QoS(context.Context, string) (qos.Status, error) {
 	if e.failed {
 		return qos.Status{}, errors.New("secret")
 	}
 	return qos.Status{Topology: qos.Topology{SchemaVersion: qos.SchemaVersion}}, nil
 }
-func (e *testEngine) QoSApply(context.Context, qos.Plan) (qos.ApplyOutcome, error) {
+func (e *testEngine) QoSPlan(_ context.Context, _ string, link string, _ int, _, _ string) (qos.Plan, error) {
+	if e.failed {
+		return qos.Plan{}, errors.New("secret")
+	}
+	return qos.Plan{SchemaVersion: qos.SchemaVersion, Steps: []qos.Step{{Kind: "qdisc", Link: link}}}, nil
+}
+func (e *testEngine) QoSApply(context.Context, string, qos.Plan) (qos.ApplyOutcome, error) {
 	if e.failed {
 		return qos.ApplyOutcome{}, errors.New("secret")
 	}
 	return qos.ApplyOutcome{Applied: 1, StartedAt: time.Unix(0, 0), EndedAt: time.Unix(0, 1)}, nil
 }
-func (e *testEngine) QoSRollback(context.Context) (qos.ApplyOutcome, error) {
+func (e *testEngine) QoSConfirm(context.Context, string) (qos.ApplyOutcome, error) {
+	if e.failed {
+		return qos.ApplyOutcome{}, errors.New("secret")
+	}
+	return qos.ApplyOutcome{Applied: 1}, nil
+}
+func (e *testEngine) QoSRollback(context.Context, string) (qos.ApplyOutcome, error) {
 	if e.failed {
 		return qos.ApplyOutcome{}, errors.New("secret")
 	}
@@ -150,9 +307,10 @@ func (e *testEngine) WireGuardProxy(_ context.Context, _, _, _, token string, _ 
 	e.lastWGToken = token
 	return 200, []byte(`{"ok":true}`), "application/json", nil
 }
-func (e *testEngine) XrayProxy(_ context.Context, _, _, _, token string, _ io.Reader) (int, []byte, string, error) {
+func (e *testEngine) XrayProxy(_ context.Context, _, _, _, token, nodeCredential, peerIP string, _ io.Reader) (int, []byte, string, error) {
 	e.xrayCalls++
 	e.lastXRToken = token
+	e.lastXRNodeCred = nodeCredential
 	return 200, []byte(`{"ok":true}`), "application/json", nil
 }
 func (e *testEngine) VaultProxy(_ context.Context, _, _, _, token string, _ io.Reader) (int, []byte, string, error) {
@@ -167,26 +325,68 @@ func (e *testEngine) UPnPProxy(_ context.Context, _, _, token string, _ io.Reade
 	e.lastToken = token
 	return 200, []byte(`{"ok":true}`), "application/json", nil
 }
+func (e *testEngine) FirewallProxy(_ context.Context, method, _, token string, _ io.Reader) (int, []byte, string, error) {
+	if token == "" {
+		return 401, []byte(`{"error":{"code":"unauthorized","message":"token required"}}`), "application/json", nil
+	}
+	if strings.Contains(method, "PUT") || strings.Contains(method, "DELETE") {
+		return 200, []byte(`{"status":"applied"}`), "application/json", nil
+	}
+	return 200, []byte(`{"rules":[],"observedAt":"2026-01-01T00:00:00Z"}`), "application/json", nil
+}
+
+func (e *testEngine) BackupExport(_ context.Context, _, _ string, _ []byte) (int, []byte, string, error) {
+	return 503, []byte(`{"error":{"code":"agent_unavailable","message":"not wired in this test"}}`), "application/json", nil
+}
+
+func (e *testEngine) BackupRestoreOp(_ context.Context, _, _ string, _ []byte) (int, []byte, string, error) {
+	return 503, []byte(`{"error":{"code":"agent_unavailable","message":"not wired in this test"}}`), "application/json", nil
+}
+
+func (e *testEngine) WanProxy(_ context.Context, _, _, token string, _ io.Reader) (int, []byte, string, error) {
+	if token == "" {
+		return 401, []byte(`{"error":{"code":"unauthorized","message":"token required"}}`), "application/json", nil
+	}
+	return 200, []byte(`{"providers":[],"applied":false}`), "application/json", nil
+}
+
+func (e *testEngine) DhcpProxy(_ context.Context, _, _, token string, _ io.Reader) (int, []byte, string, error) {
+	if token == "" {
+		return 401, []byte(`{"error":{"code":"unauthorized","message":"token required"}}`), "application/json", nil
+	}
+	return 200, []byte(`{"leases":[],"source":"test","observedAt":"2026-01-01T00:00:00Z"}`), "application/json", nil
+}
+
 func (e *testEngine) WakeProxy(_ context.Context, _, _, token string, _ io.Reader) (int, []byte, string, error) {
 	e.lastToken = token
 	return 200, []byte(`{"ok":true}`), "application/json", nil
 }
-func (e *testEngine) UpgradeStage(context.Context, []byte) ([]byte, error) {
+func (e *testEngine) UpgradeStage(context.Context, string, []byte) ([]byte, error) {
 	return []byte(`{"version":1,"result":"staged"}`), nil
 }
-func (e *testEngine) UpgradeActivate(context.Context, []byte) ([]byte, error) {
+func (e *testEngine) UpgradeActivate(context.Context, string, []byte) ([]byte, error) {
 	return []byte(`{"version":1,"result":"activated"}`), nil
 }
-func (e *testEngine) UpgradeRollback(context.Context, []byte) ([]byte, error) {
+func (e *testEngine) UpgradeRollback(context.Context, string, []byte) ([]byte, error) {
 	return []byte(`{"version":1,"result":"rolled-back"}`), nil
 }
-func (e *testEngine) FRR(context.Context) ([]byte, error) {
+func (e *testEngine) FRR(context.Context, string) ([]byte, error) {
 	return []byte(`{"version":1,"pathspace":"test","sessionsEstablished":0,"routesInstalled":0}`), nil
 }
-func (e *testEngine) FRRApply(context.Context, []byte) ([]byte, error) {
+func (e *testEngine) FRRApply(context.Context, string, []byte) ([]byte, error) {
 	return []byte(`{"version":1,"result":"applied"}`), nil
 }
-func (e *testEngine) FRRRollback(context.Context, []byte) ([]byte, error) {
+func (e *testEngine) FRRRollback(context.Context, string, []byte) ([]byte, error) { return nil, nil }
+
+func (e *testEngine) Ipv6pdProxy(context.Context, string, string, string, io.Reader) (int, []byte, string, error) {
+	return 503, nil, "", nil
+}
+
+func (e *testEngine) DhcpSnoopProxy(context.Context, string, string, string, io.Reader) (int, []byte, string, error) {
+	return 503, nil, "", nil
+}
+
+func (e *testEngine) FRRConfirm(context.Context, string, []byte) ([]byte, error) {
 	return []byte(`{"version":1,"result":"rolled-back"}`), nil
 }
 func (e *testEngine) ZTPIssue(context.Context, []byte) ([]byte, error) {
@@ -201,7 +401,7 @@ func (e *testEngine) ZTPRedeem(context.Context, []byte) ([]byte, error) {
 	}
 	return []byte(`{"record":{"id":"ztp-1","phase":"redeemed","tokenDigest":"digest","issuedAt":"2026-09-16T00:00:00Z"}}`), nil
 }
-func handler(t *testing.T, e *testEngine) *Handler {
+func handler(t *testing.T, e Engine) *Handler {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.WriteFile(dir+"/index.html", []byte("<!doctype html><title>DuckOS test</title>"), 0600); err != nil {

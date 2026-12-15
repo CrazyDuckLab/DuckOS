@@ -28,7 +28,7 @@ the page; the backend cannot. Verify:
 
 The public health endpoint responded, but the production contracts
 do not provide enough evidence to claim verified health. This is
-**the default state** for a current DuckOS V1 beta. It does not mean
+**the default state** for a DuckOS v1.0.0 system. It does not mean
 the system is broken; it means the system is honest about which
 signals it has.
 

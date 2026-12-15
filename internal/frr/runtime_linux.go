@@ -42,28 +42,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 )
 
-// FRRPath is the IPC route for FRR status (GET).
-const FRRPath = "/agent/v1/frr"
-
-// FRRApplyPath is the IPC route for staging a config
-// (POST). Body is a Config JSON; response is the
-// canonical lifecycle outcome.
-const FRRApplyPath = "/agent/v1/frr/apply"
-
-// FRRRollbackPath is the IPC route for rolling back
-// to the previous config (POST). Body is {"reason": "..."}.
-const FRRRollbackPath = "/agent/v1/frr/rollback"
-
-// ApplyMaxBytes is the per-request config size cap.
-// The renderer's output is bounded; 1 MiB is generous.
-const ApplyMaxBytes = 1 << 20
+// FRRPath, FRRApplyPath, FRRRollbackPath, FRRConfirmPath,
+// ApplyMaxBytes, pathspacePattern, the IPC DTOs and ErrConfig live
+// in contract.go so the platform-neutral contract is identical on
+// every supported development host.
 
 // PathspaceBase, StateBase, FRRRunUser, FRRRunGroup,
 // chownToFRR, lookupFRRIDs, ErrFRRUserMissing all live in
@@ -130,8 +118,20 @@ func NewRuntime(netns, pathspace string, manager *Manager) (*Runtime, error) {
 	// and chowns only the gid to the FRR service group.
 	// The daemon running as uid=frr needs group write on
 	// /run/frr/<ps> to write its vty socket and log files.
+	//
+	// The gid chown is BEST-EFFORT here: the zero-capability agent
+	// (empty bounding set) cannot chown even as uid=0 on Debian 13
+	// kernel 6.12 — "operation not permitted" is observed for ANY
+	// chown, including a same-gid one (live witness on duck-lab-b).
+	// The frr-launcher performs the authoritative handover: its EXEC
+	// (which has CAP_CHOWN in the unit) mkdir+chowns the pathspace dir
+	// to frr:frr 0775 before the daemon runs, and the daemon's own
+	// failures would surface through the drop-result diagnosability.
+	// Refusing the whole runtime here only disabled the FRR surface on
+	// every boot (live witness: "frr service is not enabled" on both
+	// guests, zebra/bgpd never started).
 	if err := chownToFRR(sockDir); err != nil {
-		return nil, fmt.Errorf("frr: chown %s: %w", sockDir, err)
+		log.Printf("frr: pathspace dir %s group handover deferred to the launcher (agent caps): %v", sockDir, err)
 	}
 	// FRR's pathspace state dir lives under /var/lib/frr/<ps>
 	// and is created lazily by the daemon. The Debian FRR
@@ -223,10 +223,6 @@ func NewRuntime(netns, pathspace string, manager *Manager) (*Runtime, error) {
 	return r, nil
 }
 
-// pathspacePattern mirrors the canonical form vtysh /
-// FRR daemons accept on -N.
-var pathspacePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
-
 // Apply stages the supplied config and reloads / restarts
 // the daemons so the kernel route table reflects the
 // change. The previous config is retained for rollback.
@@ -309,25 +305,40 @@ func (r *Runtime) Rollback(ctx context.Context, reason string) error {
 	return nil
 }
 
-// Stop terminates both daemons, removes the pathspace
-// dir, and (when netns != "") deletes the netns.
-// Idempotent.
+// Stop terminates the pathspace's managed daemons and removes the
+// pathspace dir — but ONLY after a confirmed termination. Idempotent.
 //
 // Stop FIRST asks the duck-frr-launcher daemon to STOP
 // the pathspace. The launcher identity-checks every kill
 // via terminateAndReap (recycled PIDs are NOT reaped), so
 // a stale zebra.pid whose number has been recycled to an
 // unrelated process CANNOT be signalled by accident. We
-// then re-issue STOP for each binary as a defence-in-depth
-// step: the launcher keeps its own (pathspace, binary)
-// map, so two STOPs are equivalent.
+// then re-issue the fallback sweep for the recorded PIDs as a
+// defence-in-depth step: the launcher keeps its own (pathspace,
+// binary) map, so two stop paths are equivalent.
 //
-// We deliberately do NOT directly call syscall.Kill on
-// r.zebraPID / r.bgpidPID from this code path. The agent
-// is not authoritative for FRR lifetime — the launcher
-// is. The recorded r.zebraPID is only the daemon's
-// read-back of the pidfile FRR wrote; the launcher's
-// tracker is the source of truth.
+// We deliberately do NOT directly rely on syscall.Kill as the
+// canonical kill: the agent is not authoritative for FRR
+// lifetime — the launcher is (and the launcher alone holds
+// CAP_KILL; the agent's empty capability set cannot signal the
+// uid=frr daemons at all — see killPidsLocked).
+//
+// Confirm-or-preserve (outputs/codex-handoff-93aa74c-reaccept):
+// when the fallback cannot confirm termination — the launcher is
+// unreachable AND the zero-capability agent's kills fail (EPERM,
+// measured: kill(2) requires the same uid or CAP_KILL; the daemons
+// run as uid=frr) — the pathspace pidfiles are the ONLY bridge a
+// fresh launcher has to re-adopt the survivors
+// (rehydrateFromPidfiles) and the only durable evidence of what
+// still runs. Destroying them while the daemons live produced the
+// duplicate-generation incident (a fresh launcher with
+// rehydrated=0 and a cold EXEC forked a second zebra/bgpd
+// generation; both bound :179 and BGP went Idle). Stop therefore
+// PRESERVES the pathspace dir and /etc/frr/<ps> whenever any
+// identity-verified FRR process of this pathspace survives —
+// recorded PIDs or pidfile-visible ones — and logs the survivor
+// PIDs for the operator. The next launcher start re-adopts them
+// and the next EXEC returns the existing PID (single generation).
 func (r *Runtime) Stop() {
 	if r == nil {
 		return
@@ -342,18 +353,60 @@ func (r *Runtime) Stop() {
 	if err := r.launcherStop(""); err != nil {
 		log.Printf("frr: launcher STOP %s: %v", r.pathspace, err)
 	}
-	// Defence-in-depth: after the launcher has had a
-	// chance to terminate the pathspace, send SIGTERM
-	// then SIGKILL to our recorded PIDs IF the launcher
-	// can't reach its daemon. Skipped silently if the
-	// recorded PIDs are 0 or the launcher already
-	// succeeded.
-	r.killPidsLocked()
+	// Defence-in-depth sweep of the recorded PIDs (checked: a
+	// silent EPERM here was the idle fallback of the incident).
+	survivors := r.killPidsLocked()
+	// Pidfile-visible survivors: covers daemons the runtime's
+	// bookkeeping lost (recorded PIDs 0 or stale after a restart)
+	// — the pidfiles are FRR's own durable record.
+	for _, pid := range pathspacePidfilesAlive(r.sockDir, r.pathspace) {
+		if !intIn(pid, survivors) {
+			survivors = append(survivors, pid)
+		}
+	}
+	if len(survivors) > 0 {
+		log.Printf("frr: stop %s incomplete: %d managed daemon(s) still alive (%v); PRESERVING pidfiles and /etc/frr/%s so a fresh launcher re-adopts them (do not remove the pathspace manually)",
+			r.pathspace, len(survivors), survivors, r.pathspace)
+		return
+	}
 	_ = os.RemoveAll(r.sockDir)
 	_ = os.RemoveAll(filepath.Join("/etc/frr", r.pathspace))
 	if r.netns != "" {
 		_ = runIPNetnsDel(r.netns)
 	}
+}
+
+// pathspacePidfilesAlive returns the identity-verified FRR PIDs
+// named by the *.pid files in dir (best-effort; unreadable files
+// and stale/recycled PIDs are skipped silently).
+func pathspacePidfilesAlive(dir, pathspace string) []int {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []int
+	for _, e := range entries {
+		if e.IsDir() || filepath.Ext(e.Name()) != ".pid" {
+			continue
+		}
+		pid, err := readPIDFromFile(filepath.Join(dir, e.Name()))
+		if err != nil || pid <= 0 {
+			continue
+		}
+		if isFRRForPathspace(pid, pathspace) {
+			out = append(out, pid)
+		}
+	}
+	return out
+}
+
+func intIn(needle int, hay []int) bool {
+	for _, v := range hay {
+		if v == needle {
+			return true
+		}
+	}
+	return false
 }
 
 // State returns the runtime's current state. Sessions
@@ -408,9 +461,41 @@ func (r *Runtime) Netns() string {
 
 // writeConf renders the current manager config and
 // writes it to <sockDir>/frr.conf.
+//
+// The rendered config carries plaintext session
+// passwords, so the file is group-readable only:
+// 0640 root:frr — the FRR daemons (uid=frr) read it, the
+// world does not. The write is atomic (temp file in the
+// same directory, rename) so vtysh never sees a torn
+// config.
 func (r *Runtime) writeConf(rendered string) error {
 	path := filepath.Join(r.sockDir, "frr.conf")
-	return os.WriteFile(path, []byte(rendered), 0o644)
+	tmp, err := os.CreateTemp(r.sockDir, ".frr.conf-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer func() { _ = os.Remove(name) }()
+	if _, err := tmp.Write([]byte(rendered)); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o640); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	// Hand the group to FRR (narrow chown under /run/frr) so the
+	// daemons can read the config; the group-write bit stays off.
+	if err := chownToFRR(name); err != nil {
+		return err
+	}
+	if err := os.Chmod(name, 0o640); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
 }
 
 // reloadOrRestart applies the rendered frr.conf to
@@ -544,6 +629,23 @@ func (r *Runtime) startDaemons() error {
 		_ = r.killPIDFromFile(zebraPIDFile)
 		return fmt.Errorf("start bgpd (launcher): %w", err)
 	}
+	// Optional daemons start only when the current config
+	// declares them. The launcher's identity checks are
+	// per-binary, so bfdd / ldpd / pimd go through the same
+	// EXEC path and the same /proc verification as zebra and
+	// bgpd.
+	for _, d := range []Daemon{DaemonBFD, DaemonLDP, DaemonPIM} {
+		if !r.manager.WantsDaemon(d) {
+			continue
+		}
+		bin := string(d)
+		pidFile := filepath.Join(r.sockDir, bin+".pid")
+		logPath := filepath.Join(r.sockDir, bin+".log")
+		if err := r.launcherExec(bin, r.pathspace, conf, logPath, pidFile, []string{"-i", pidFile}); err != nil {
+			_ = r.killPIDFromFile(zebraPIDFile)
+			return fmt.Errorf("start %s (launcher): %w", bin, err)
+		}
+	}
 	// Reap the daemons' PIDs from their pidfiles so
 	// the runtime can signal / kill them deterministically.
 	zPID, _ := readPIDFromFile(zebraPIDFile)
@@ -670,7 +772,10 @@ func frrLauncherBinary() string {
 
 // killPidsLocked sends SIGTERM to the recorded
 // daemons' PIDs, then SIGKILL after a brief grace
-// period. Best-effort; never returns an error.
+// period. It returns the PIDs that are STILL alive and
+// identity-verified FRR for this pathspace after the
+// attempts — the caller MUST NOT destroy state (pidfiles,
+// the pathspace dir) those survivors need for re-adoption.
 //
 // Identity guard.
 //
@@ -683,38 +788,53 @@ func frrLauncherBinary() string {
 //	launcherStop; even if the launcher daemon is
 //	unreachable, the runtime never misdirects a kill.
 //
-//	The launcher's STOP is the canonical kill path; this
-//	function is only invoked as a final sweep after
-//	launcherStop returns, and as the immediate-cleanup
-//	path in reloadOrRestart.
-func (r *Runtime) killPidsLocked() {
-	for _, pid := range []int{r.zebraPID, r.bgpdPID} {
-		if pid <= 0 {
-			continue
+//	Every kill ERROR is logged with the PID and the errno.
+//	The errors are NOT recoverable inside the agent: the
+//	agent's empty capability set means kill(2) against the
+//	uid=frr daemons fails with EPERM (kill(2) requires the
+//	same uid or CAP_KILL; measured on duck-lab-b with the
+//	agent's exact credentials). The silent `_ =` drop of
+//	that EPERM was the idle fallback of the
+//	duplicate-generation incident — the daemons survived
+//	 EVERY kill with no trace in the journal. The capability
+//	boundary is preserved: the agent never gains CAP_KILL;
+//	the canonical kill path is the launcher's STOP.
+func (r *Runtime) killPidsLocked() []int {
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+		for _, pid := range []int{r.zebraPID, r.bgpdPID} {
+			if pid <= 0 {
+				continue
+			}
+			// Best-effort identity probe. We do not
+			// hard-fail on identity mismatch; the
+			// launcher is the canonical owner, and we
+			// don't want a transient /proc read failure
+			// to leak the previous flag. We log on
+			// mismatch and skip.
+			if !isFRRForPathspace(pid, r.pathspace) {
+				if sig == syscall.SIGTERM {
+					log.Printf("frr: killPidsLocked: pid %d not FRR for pathspace %s; skipped", pid, r.pathspace)
+				}
+				continue
+			}
+			if err := syscall.Kill(pid, sig); err != nil && err != syscall.ESRCH {
+				log.Printf("frr: killPidsLocked: kill pid %d (%s): %v — the daemons keep running; a fresh launcher must re-adopt them", pid, sig, err)
+			}
 		}
-		// Best-effort identity probe. We do not
-		// hard-fail on identity mismatch; the
-		// launcher is the canonical owner, and we
-		// don't want a transient /proc read failure
-		// to leak the previous flag. We log on
-		// mismatch and skip.
-		if isFRRForPathspace(pid, r.pathspace) {
-			_ = syscall.Kill(pid, syscall.SIGTERM)
-		} else {
-			log.Printf("frr: killPidsLocked: pid %d not FRR for pathspace %s; skipped", pid, r.pathspace)
+		if sig == syscall.SIGTERM {
+			time.Sleep(200 * time.Millisecond)
 		}
 	}
-	time.Sleep(200 * time.Millisecond)
+	var survivors []int
 	for _, pid := range []int{r.zebraPID, r.bgpdPID} {
-		if pid <= 0 {
-			continue
-		}
-		if isFRRForPathspace(pid, r.pathspace) {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+		if pid > 0 && isFRRForPathspace(pid, r.pathspace) {
+			log.Printf("frr: killPidsLocked: pid %d is STILL an alive FRR daemon for pathspace %s after the fallback kills", pid, r.pathspace)
+			survivors = append(survivors, pid)
 		}
 	}
 	r.zebraPID = 0
 	r.bgpdPID = 0
+	return survivors
 }
 
 // isFRRForPathspace returns true iff pid is alive AND
@@ -955,28 +1075,9 @@ func countRoutes(out string) int {
 }
 
 // =====================================================================
-// IPC DTOs (consumed by the Agent's frr_host.go).
+// IPC DTOs (consumed by the Agent's frr_host.go) live in contract.go;
+// the runtime's marshalling of them stays here.
 // =====================================================================
-
-// FRRStatusResponse is the JSON shape /agent/v1/frr returns.
-type FRRStatusResponse struct {
-	Version             int       `json:"version"`
-	UpdatedAt           time.Time `json:"updatedAt"`
-	Pathspace           string    `json:"pathspace"`
-	SessionsEstablished int       `json:"sessionsEstablished"`
-	RoutesInstalled     int       `json:"routesInstalled"`
-	LastReload          time.Time `json:"lastReload"`
-	LastError           string    `json:"lastError,omitempty"`
-	Operator            string    `json:"operator,omitempty"`
-}
-
-// FRRLifecycleResponse is the JSON shape Apply / Rollback return.
-type FRRLifecycleResponse struct {
-	Version   int       `json:"version"`
-	UpdatedAt time.Time `json:"updatedAt"`
-	Result    string    `json:"result"`
-	Reason    string    `json:"reason,omitempty"`
-}
 
 // MarshalStatus marshals the runtime's State into the
 // IPC status response. Exported so the Agent adapter
@@ -1009,11 +1110,20 @@ func (r *Runtime) MarshalLifecycle(result, reason string) ([]byte, error) {
 // uses it.
 var _ = io.Discard
 
-// =====================================================================
-// Public sentinel errors.
-// =====================================================================
+// ManagerConfig returns a copy of the manager's current configuration
+// (the transaction journal's current document mirror).
+func (r *Runtime) ManagerConfig() Config {
+	if r == nil || r.manager == nil {
+		return Config{}
+	}
+	return r.manager.Config()
+}
 
-// ErrConfig is the typed error envelope for config
-// rejection. Apply wraps the validator's error so
-// callers can match on it.
-var ErrConfig = errors.New("frr: config rejected")
+// ManagerPreviousConfig returns a copy of the manager's previous
+// configuration (the rollback target for committed state).
+func (r *Runtime) ManagerPreviousConfig() Config {
+	if r == nil || r.manager == nil {
+		return Config{}
+	}
+	return r.manager.PreviousConfig()
+}

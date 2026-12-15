@@ -90,7 +90,11 @@ func startFakeAgent(t *testing.T, initial state.Revision) (string, *fakeAgent) {
 		// The fake Agent never rejects. A real Agent runs
 		// the canonical Safe-Apply job and only marks
 		// the transaction AwaitingConfirmation after a
-		// successful kernel capture/compare cycle.
+		// successful kernel capture/compare cycle. The
+		// journaled Current stays at the base revision
+		// until Commit; the status invariant
+		// pending.Before == Current.ID holds exactly like
+		// on the real Agent journal.
 		newCurrent := state.Revision{
 			ID:        revDigest(input.Candidate),
 			Config:    append([]byte(nil), input.Candidate...),
@@ -98,7 +102,6 @@ func startFakeAgent(t *testing.T, initial state.Revision) (string, *fakeAgent) {
 			Reason:    input.Reason,
 			CreatedAt: input.CreatedAt,
 		}
-		a.current = newCurrent
 		a.pending = &state.Transaction{
 			ID:        input.RequestID,
 			Before:    input.ExpectedRevision,
@@ -127,7 +130,8 @@ func startFakeAgent(t *testing.T, initial state.Revision) (string, *fakeAgent) {
 			return
 		}
 		beforeID := a.pending.Before
-		candidateID := a.current.ID
+		candidateID := a.pending.Candidate.ID
+		a.current = a.pending.Candidate
 		a.pending = nil
 		a.outcomes = append(a.outcomes, state.Outcome{
 			TransactionID: input["transactionId"],
@@ -156,10 +160,12 @@ func startFakeAgent(t *testing.T, initial state.Revision) (string, *fakeAgent) {
 			return
 		}
 		beforeID := a.pending.Before
-		candidateID := a.current.ID
+		candidateID := a.pending.Candidate.ID
 		// Restore Linux to the pre-apply revision. The
 		// outcome Candidate is the candidate revision that
 		// was attempted (NOT the post-rollback current).
+		// The journaled Current never left the base while
+		// the transaction was pending.
 		a.current = state.Revision{
 			ID:        beforeID,
 			Config:    a.initialConfig,

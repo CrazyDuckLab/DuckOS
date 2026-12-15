@@ -33,6 +33,11 @@ type ApplyOutcome struct {
 	EndedAt   time.Time `json:"endedAt"`
 	Warnings  []string  `json:"warnings,omitempty"`
 	Error     string    `json:"error,omitempty"`
+	// AwaitingConfirm marks an apply whose effects are live but whose
+	// durable commit waits for the operator's explicit confirmation
+	// inside the window (F2 Safe Apply semantics; never auto-confirmed).
+	AwaitingConfirm bool      `json:"awaitingConfirm,omitempty"`
+	ConfirmDeadline time.Time `json:"confirmDeadline,omitempty"`
 }
 
 // Runner is the contract a platform-specific adapter
@@ -64,13 +69,26 @@ type RunnerState struct {
 	RateKbps   int    `json:"rateKbps,omitempty"`
 	HasShapers int    `json:"hasShapers"`
 	Error      string `json:"error,omitempty"`
+	// AwaitingConfirm marks the operator-visible pending state (F2):
+	// effects are live, the durable commit awaits explicit confirmation
+	// before the deadline.
+	AwaitingConfirm bool      `json:"awaitingConfirm,omitempty"`
+	ConfirmDeadline time.Time `json:"confirmDeadline,omitempty"`
+	Steps           int       `json:"steps,omitempty"`
 }
 
 // Controller is the bounded Agent-side coordinator.
 // The Controller never holds secrets, never mutates
 // host state directly and never opens a socket. It
 // delegates to a Runner and records the previous plan.
+// ErrPendingConfirmation refuses a new apply while a plan is awaiting
+// the operator's confirmation inside its window.
+var ErrPendingConfirmation = errors.New("qos: a plan is awaiting confirmation; confirm it or let the window expire")
+
 type Controller struct {
+	// pending carries the plan whose effects are live but whose durable
+	// commit awaits confirmation (F2); nil when nothing is awaiting.
+	pending  *Plan
 	mu       sync.Mutex
 	runner   Runner
 	current  Plan
@@ -86,8 +104,17 @@ func NewController(r Runner) (*Controller, error) {
 		return nil, errors.New("qos: controller requires a runner")
 	}
 	c := &Controller{runner: r}
-	if durable, ok := r.(interface{ Plans() (Plan, Plan) }); ok {
+	if durable, ok := r.(interface {
+		Plans() (Plan, Plan)
+		PendingView() (Plan, bool)
+	}); ok {
 		c.current, c.previous = durable.Plans()
+		// A pending restored from the durable journal stays
+		// rollback/confirmable after reopen
+		// (audit: TestAuditReopenedFirstPendingCanRollBack).
+		if pending, ok := durable.PendingView(); ok {
+			c.pending = &pending
+		}
 	}
 	return c, nil
 }
@@ -154,6 +181,31 @@ func (c *Controller) Apply(ctx context.Context, p Plan) (ApplyOutcome, error) {
 	prev := c.current
 	out, err := runner.Apply(ctx, p)
 	if err != nil {
+		// Sync the controller view with the runner's durable journal
+		// FIRST: an expiry may have completed between calls, in which
+		// case c.pending is stale and a fresh awaiting plan must be
+		// adopted, not refused.
+		if durable, ok := runner.(interface {
+			Plans() (Plan, Plan)
+			PendingView() (Plan, bool)
+		}); ok {
+			if _, hasPending := durable.PendingView(); !hasPending {
+				// The runner's durable pending is gone (expired between
+				// calls): clear the stale controller pointer so the next
+				// apply is adopted, not refused
+				// (audit: TestAuditControllerAcceptsApplyAfterExpiry).
+				c.pending = nil
+			}
+		}
+		// A no-effect refusal (ErrPendingConfirmation, invalid plan
+		// upstream) must NEVER compensate the awaiting pending:
+		// compensation belongs to the operation that started effects
+		// (audit: TestAuditQoSRejectedSecondApplyPreservesPending).
+		if errors.Is(err, ErrPendingConfirmation) {
+			out.AwaitingConfirm = c.pending != nil
+			c.last = out
+			return out, err
+		}
 		// Guarded execution: ask the Runner to restore
 		// the previous plan so a partially applied
 		// plan does not leave live tc in an
@@ -180,8 +232,87 @@ func (c *Controller) Apply(ctx context.Context, p Plan) (ApplyOutcome, error) {
 		c.last = out
 		return out, errors.Join(err, rbErr)
 	}
+	// Sync the controller view with the durable runner journal on the
+	// SUCCESS path too: the expiry timer completes without any client
+	// call, so by the time a new Apply arrives the durable pending may
+	// already be cleared (the new plan then becomes the pending), or a
+	// fresh awaiting plan may have taken the slot
+	// (audit: TestAuditControllerAcceptsApplyAfterExpiry — the runner
+	// accepts it while the controller still held a stale pointer).
+	if durable, ok := runner.(interface {
+		Plans() (Plan, Plan)
+		PendingView() (Plan, bool)
+	}); ok {
+		if pending, hasPending := durable.PendingView(); hasPending {
+			c.pending = &pending
+		} else {
+			c.pending = nil
+		}
+		committed, previous := durable.Plans()
+		c.current = committed
+		c.previous = previous
+	}
+	// A SUCCESSFUL runner outcome is returned to the client as success
+	// with the adopted pending — the newly accepted pending belongs to
+	// THIS apply, it is not someone else\'s unfinished transaction
+	// (audit: TestAuditPublicQoSDurableApplyPendingConfirmCommitted —
+	// the first owner apply through the public chain returned 503 while
+	// the durable pending was already recorded). The refusal for a
+	// second apply while pending is produced by the runner in its error
+	// branch; this success path must never convert a durable success
+	// into a failure.
+	if out.AwaitingConfirm {
+		c.last = out
+		return out, nil
+	}
 	c.previous = prev
 	c.current = p
+	c.last = out
+	return out, nil
+}
+
+// Confirm commits the awaiting plan (F2): the runner's durable journal
+// promotes the target, and the controller rotates its in-memory
+// current/previous to match. Confirming without an awaiting plan is an
+// honest error.
+func (c *Controller) Confirm(ctx context.Context) (ApplyOutcome, error) {
+	if c == nil {
+		return ApplyOutcome{}, errors.New("qos: controller is nil")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	runner, ok := c.runner.(interface {
+		Confirm(context.Context) (ApplyOutcome, error)
+	})
+	if !ok {
+		return ApplyOutcome{}, errors.New("qos: runner does not support confirmation")
+	}
+	out, err := runner.Confirm(ctx)
+	if err != nil {
+		c.last = out
+		return out, err
+	}
+	// The durable runner journal is the agreed snapshot: after a
+	// reopen+confirm (audit: TestAuditControllerTracksConfirmAfterReopen)
+	// the controller's in-memory pending may be unset while the runner
+	// has committed the target — adopt the durable committed/previous
+	// verbatim so the published topology matches what actually landed.
+	if durable, ok := runner.(interface{ Plans() (Plan, Plan) }); ok {
+		// Adopt verbatim — an EMPTY committed plan is a legitimate
+		// outcome (a cleared schedule commits as empty)
+		// (audit: TestAuditReopenedEmptyTargetCommitsAsEmpty).
+		committed, previous := durable.Plans()
+		c.current = committed
+		c.previous = previous
+		c.pending = nil
+		c.last = out
+		return out, nil
+	}
+	if c.pending != nil {
+		c.previous = c.current
+		c.current = *c.pending
+		c.pending = nil
+	}
 	c.last = out
 	return out, nil
 }
@@ -199,15 +330,56 @@ func (c *Controller) Rollback(ctx context.Context) (ApplyOutcome, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	runner := c.runner
+	// A pending (awaiting-confirm) first plan rolls back through the
+	// runner's guarded undo even though nothing is committed yet
+	// (audit: TestAuditQoSFirstPendingPlanCanRollBack): the
+	// compensation belongs to the operation that started the effects.
+	if c.pending != nil {
+		out, err := runner.Rollback(ctx, *c.pending, c.current)
+		if err == nil {
+			c.pending = nil
+		} else {
+			// Undo failed: keep the pending record and surface honest
+			// recovery — the runner latched recovery-required itself.
+			c.last = out
+			return out, err
+		}
+		c.last = out
+		return out, nil
+	}
 	cur := c.current
 	prev := c.previous
-	if len(cur.Steps) == 0 {
+	if len(cur.Steps) == 0 && c.pending == nil {
 		return ApplyOutcome{}, errors.New("qos: no current plan to roll back")
 	}
 	out, err := runner.Rollback(ctx, cur, prev)
 	if err == nil {
-		c.previous = cur
-		c.current = prev
+		// F2: restoring a committed plan is itself a live change — the
+		// runner stages the previous plan as a NEW pending awaiting
+		// confirmation while the durable committed stays `cur` until
+		// the operator confirms. Adopt the durable view verbatim; the
+		// controller must never claim the restore landed before its
+		// own confirmation window completes
+		// (audit: TestAuditRollbackAwaitingConfirmPreservesCommittedView
+		// and TestAuditOwnedRollbackAwaitingConfirmPreservesCommittedView).
+		if durable, ok := runner.(interface {
+			Plans() (Plan, Plan)
+			PendingView() (Plan, bool)
+		}); ok {
+			committed, previousNow := durable.Plans()
+			c.current = committed
+			c.previous = previousNow
+			if pending, has := durable.PendingView(); has {
+				c.pending = &pending
+			} else {
+				c.pending = nil
+			}
+		} else {
+			// Legacy runner without a durable view: keep the previous
+			// in-memory semantics (test fakes).
+			c.previous = cur
+			c.current = prev
+		}
 	}
 	c.last = out
 	return out, err

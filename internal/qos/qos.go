@@ -82,6 +82,11 @@ var idPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,47}$`)
 // link the network layer would refuse.
 var linkPattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
 
+// LinkCanonical reports whether the link id matches the canonical
+// alphabet. The plan generator (engine QoSPlan) validates the UI's
+// link input with it before touching the topology.
+func LinkCanonical(link string) bool { return linkPattern.MatchString(link) }
+
 // Algorithm enumerates the canonical queueing
 // disciplines. Anything else is rejected at Validate time.
 // Unknown algorithms are not silently coerced.
@@ -550,6 +555,26 @@ type Status struct {
 	LastApply  int64    `json:"lastApply"`
 	LastError  string   `json:"lastError,omitempty"`
 	HasShapers int      `json:"hasShapers"`
+	// Pending is set while a plan's effects are live but the durable
+	// commit awaits the operator's explicit confirmation inside the
+	// window (F2). Nil means nothing is awaiting.
+	Pending *PendingInfo `json:"pending,omitempty"`
+	// RecoveryRequired surfaces the honest recovery state: an earlier
+	// operation ended uncertainly or the live tc state no longer matches
+	// the ownership journal. Confirm must be hidden while true.
+	RecoveryRequired bool `json:"recoveryRequired,omitempty"`
+}
+
+// ErrRecoveryRequired is the honest recovery state: effects may be
+// live but the ownership journal no longer matches the tc surface, so
+// no confirmation or mutation is accepted until reconciliation.
+var ErrRecoveryRequired = errors.New("qos: recovery_required")
+
+// PendingInfo is the operator-visible awaiting-confirm state.
+type PendingInfo struct {
+	AwaitingConfirm bool      `json:"awaitingConfirm"`
+	ConfirmDeadline time.Time `json:"confirmDeadline"`
+	Steps           int       `json:"steps"`
 }
 
 // ClearAppliedTopology records a verified runtime teardown, not a candidate.

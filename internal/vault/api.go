@@ -96,6 +96,7 @@ type SecretRefView struct {
 // durable store so a caller cannot fabricate an unsupported
 // secret class.
 var allowedPurposes = map[string]struct{}{
+	"wifi-ap":             {},
 	"wireguard-private":   {},
 	"wireguard-preshared": {},
 	"subscription-token":  {},

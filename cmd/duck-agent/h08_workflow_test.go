@@ -82,7 +82,10 @@ func TestH08ProductionWorkflowPersistence(t *testing.T) {
 	h = agent.NewHandler(nil)
 	h.EnableUpgrade(agent.NewOrchestratorAdapter(o))
 	srv, token = remediationPublicAPI(t, h, strings.Repeat("h", 64))
-	call("activate", map[string]any{}, 503)
+	// The activation health provider is deliberately fail-closed, so
+	// the activation is refused and the agent's own verdict is relayed
+	// verbatim (422 activate_refused) instead of a generic 503.
+	call("activate", map[string]any{}, http.StatusUnprocessableEntity)
 	if o.State().Active != "" {
 		t.Fatal("failed first activation remained active")
 	}

@@ -33,7 +33,7 @@ func (f *fakeListerSource) Doctor(context.Context) (doctor.Snapshot, error) {
 	return f.doctor, nil
 }
 
-func (f *fakeListerSource) QoS(context.Context) (qos.Status, error) {
+func (f *fakeListerSource) QoS(context.Context, string) (qos.Status, error) {
 	if f.err != nil {
 		return qos.Status{}, f.err
 	}
@@ -70,7 +70,7 @@ func TestRealListers_ProjectQoSClasses(t *testing.T) {
 		},
 	}
 	lister := NewQoSClassLister(src)
-	col, err := lister.List(context.Background(), object.CollectionParams{})
+	col, err := lister.List(context.Background(), "", object.CollectionParams{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestRealListers_ProjectNetworkInterfaces(t *testing.T) {
 		},
 	}
 	lister := NewNetworkInterfaceLister(src)
-	col, err := lister.List(context.Background(), object.CollectionParams{})
+	col, err := lister.List(context.Background(), "", object.CollectionParams{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestRealListers_ProjectNetworkRoutes(t *testing.T) {
 		},
 	}
 	lister := NewNetworkRouteLister(src)
-	col, err := lister.List(context.Background(), object.CollectionParams{})
+	col, err := lister.List(context.Background(), "", object.CollectionParams{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestRealListers_EngineErrorSurfacesAsIssue(t *testing.T) {
 	src := &fakeListerSource{err: errors.New("agent unreachable")}
 	for _, kind := range objectListKinds() {
 		var lister interface {
-			List(context.Context, object.CollectionParams) (object.Collection, error)
+			List(context.Context, string, object.CollectionParams) (object.Collection, error)
 		}
 		switch kind {
 		case "qos.class":
@@ -164,7 +164,7 @@ func TestRealListers_EngineErrorSurfacesAsIssue(t *testing.T) {
 		case "network.route":
 			lister = NewNetworkRouteLister(src)
 		}
-		col, err := lister.List(context.Background(), object.CollectionParams{})
+		col, err := lister.List(context.Background(), "", object.CollectionParams{})
 		if err != nil {
 			t.Fatalf("%s: %v", kind, err)
 		}
@@ -202,7 +202,7 @@ func TestRealListers_LimitAndCursor(t *testing.T) {
 		},
 	}
 	lister := NewNetworkRouteLister(src)
-	col, err := lister.List(context.Background(), object.CollectionParams{Limit: 1})
+	col, err := lister.List(context.Background(), "", object.CollectionParams{Limit: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestRealListers_LimitAndCursor(t *testing.T) {
 		t.Fatalf("Total: %v, want 3", col.Total)
 	}
 	// Cursor: the second page must contain the next item.
-	col2, err := lister.List(context.Background(), object.CollectionParams{Limit: 1, After: encodeCursor(1)})
+	col2, err := lister.List(context.Background(), "", object.CollectionParams{Limit: 1, After: encodeCursor(1)})
 	if err != nil {
 		t.Fatal(err)
 	}

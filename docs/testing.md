@@ -95,7 +95,7 @@ The initial required architecture targets are:
 | Target | Intended role in validation | Current evidence |
 |---|---|---|
 | ARMv7, ODROID XU4 reference device | Minimum/resource reference; native driver, storage, reboot, and destructive testing | E0 target only; no build/runtime evidence claimed |
-| ARM64 Debian VM with two NICs (`duck-dev-01`) | GitHub-fed Linux build/test router target; never an uncommitted Remote SSH development workspace | E0 planned lab only |
+| ARM64 Debian VM with two NICs (`duck-lab-a`) | GitHub-fed Linux build/test router target; never an uncommitted Remote SSH development workspace | E0 planned lab only |
 | Separate client VM (`DUCK-CLIENT`) | Real client behind the isolated LAN | E0 planned lab only |
 | ARM64 physical SBC class | Native ARM64 hardware, storage, NIC, and capability validation | E0 target class only |
 | amd64 Debian VM/device | Native x86-64 build/runtime and performance/driver coverage | E0 target class only |
@@ -105,10 +105,10 @@ and amd64 devices remain open. The matrix must be versioned once selected.
 
 One expected lab path is:
 
-`DUCK-CLIENT -> isolated LAN NIC -> duck-dev-01 -> WAN NIC -> controlled upstream`
+`DUCK-CLIENT -> isolated LAN NIC -> duck-lab-a -> WAN NIC -> controlled upstream`
 
 Development and repository editing occur in the local macOS checkout. When a
-later roadmap stage authorizes this target, `duck-dev-01` obtains an exact
+later roadmap stage authorizes this target, `duck-lab-a` obtains an exact
 committed revision or traceable artifact from GitHub. Stage 1 does not install,
 provision, configure, or otherwise modify that host.
 

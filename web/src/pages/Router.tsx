@@ -7,7 +7,9 @@
  *   - a typed contract-gap stub that renders the column list and an
  *     explicit "API contract not implemented yet" notice
  */
-import { type Messages } from "../i18n/messages";
+import { Ipv6PdPage } from "./Ipv6PdPage";
+import { messages, type Messages } from "../i18n/messages";
+import { useLocale } from "../i18n/useLocale";
 import type { APIClient } from "../api/client";
 import { PAGES_BY_ID, PAGES_BY_ROUTE } from "../pages/registry";
 import type { ViewObject, SupportedObjectKind } from "../api/types";
@@ -20,6 +22,13 @@ import {
 } from "./OverviewPage";
 import { TopologyPage } from "./Concrete";
 import { SpeedLabPage } from "./SpeedLabPage";
+import { CapabilitiesPage } from "./Capabilities";
+import { PortalPage } from "./Portal";
+import { RouterProxyPage } from "./RouterProxy";
+import { MultiwanPage } from "./Wan";
+import { PathQualityPage } from "./PathQuality";
+import { DdnsPage } from "./Ddns";
+import { ModemsPage } from "./Modems";
 import { ServiceDiscoveryPage } from "./ServiceDiscoveryPage";
 import {
   EasyHomePage,
@@ -36,15 +45,49 @@ import {
   InterfaceSubareaPage,
   InterfacesSubareaSpecs,
 } from "../configurators/interfaces";
-import {
-  WanConnectionsPage,
-  MultiwanPage,
-  WanSubareaStub,
-  WanSubareaSpecs,
-} from "../configurators/wan";
+import { WanConnectionsPage } from "../configurators/wan";
 import { NetworksLivePage, ClientsPage } from "../configurators/lan";
+import { BridgesPage, BondsPage } from "../configurators/linkfacts";
+import { LoopProtectionPage } from "./LoopProtection";
+import { DiscoveryPage } from "./Discovery";
+import { PortSecurityPage } from "./PortSecurity";
+import {
+  MirroringPage,
+  MacsecPage,
+  AccelerationPage,
+  OamPage,
+} from "./LinkCaps";
+import { ConntrackPage } from "./Conntrack";
+import { ExplainPage } from "./Explain";
+import { TimePage } from "./TimePage";
+import { PrivacyPage } from "./Privacy";
+import { AaaPage } from "./Aaa";
+import { TransitionPage } from "./Transition";
+import { ExternalTunnelsPage } from "./ExternalTunnels";
+import { LabPage } from "./Lab";
+import { IntCAPage } from "./IntCA";
+import { CertificatesPage } from "./Certificates";
+import { TelemetryPage } from "./Telemetry";
+import { IncidentsPage } from "./Incidents";
+import { QosSchedulePage } from "./QosSchedule";
+import { RoutingReadbackPage } from "./RoutingReadback";
+import { TemplatesPage } from "./Templates";
+import { ApiSurfacePage } from "./ApiSurface";
+import { LogsPage } from "./LogsPage";
+import { NetToolsPage } from "./NetTools";
+import { ZtpPage } from "./Ztp";
+import { MigrationsPage } from "./Migrations";
+import { DependenciesPage } from "./Dependencies";
+import { LicensePage } from "./License";
+import { RetentionPage } from "./Retention";
+import { MigrationHelpPage } from "./MigrationHelp";
+import { WebhooksPage } from "./Webhooks";
+import { EventsPage } from "./EventsPage";
+import { FirewallAnalysisPage } from "./FirewallAnalysis";
+import { FirewallObjectsPage } from "../configurators/firewall_observed";
 import { DnsResolverPage, DhcpLeasesPage } from "../configurators/dns";
 import { FirewallRulesPage } from "../configurators/firewall";
+import { XrayCenterPage } from "../xray/center";
 import {
   WireguardServersPage,
   WireguardPeersPage,
@@ -67,6 +110,8 @@ import {
 import {
   SitesLivePage,
   BackupPage,
+  OtaUpdatesPage,
+  AuditPage,
   UpsPage,
   UsersPage,
   SystemSubareaStub,
@@ -112,12 +157,10 @@ const KIND_FOR_PAGE: Record<string, SupportedObjectKind> = {
   P054: "dns.zone",
   P055: "dns.zone",
   P056: "dhcp.subnet",
-  P050: "xray.user",
   P047: "wireguard.server",
   P048: "wireguard.peer",
   P049: "xray.server",
   P067: "qos.class",
-  P028: "route.map",
   P029: "route.map",
   P030: "bgp.peer",
   P031: "ospf.area",
@@ -257,9 +300,229 @@ const OBJECTS_COLUMNS: Record<string, DataColumn<ViewObject>[]> = {
   ],
 };
 
-export function PagesRouter({ route, navigate, bundle, client }: PageContext) {
+export function PagesRouter({ route, navigate, client }: PageContext) {
+  const bundle = messages[useLocale()];
   const page = PAGES_BY_ROUTE.get(route) ?? PAGES_BY_ID.get("P001")!;
   const kind = KIND_FOR_PAGE[page.id];
+
+  if (page.id === "P075") {
+    return <MigrationsPage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P080") {
+    return <WebhooksPage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P078") {
+    return <MigrationHelpPage page={page} bundle={bundle} />;
+  }
+
+  if (page.id === "P092") {
+    return <RetentionPage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P070") {
+    return <LicensePage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P004") {
+    return <DependenciesPage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P074") {
+    return <ZtpPage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P088") {
+    return <NetToolsPage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P084") {
+    return <EventsPage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P083") {
+    return <LogsPage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P046") {
+    return <FirewallAnalysisPage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P003") {
+    return <AuditPage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P077") {
+    return <ApiSurfacePage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P005") {
+    return <TemplatesPage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P029") {
+    return (
+      <RoutingReadbackPage
+        page={page}
+        bundle={bundle}
+        client={client}
+        kind="routing.vrf"
+        headline="VRF section readback from the live FRR running-config."
+      />
+    );
+  }
+  if (page.id === "P033") {
+    return (
+      <RoutingReadbackPage
+        page={page}
+        bundle={bundle}
+        client={client}
+        kind="routing.bfd"
+        headline="BFD profile/peer readback from the live FRR running-config."
+      />
+    );
+  }
+  if (page.id === "P035") {
+    return (
+      <RoutingReadbackPage
+        page={page}
+        bundle={bundle}
+        client={client}
+        kind="routing.rpki"
+        headline="RPKI cache/profile readback from the live FRR running-config."
+      />
+    );
+  }
+  if (page.id === "P036") {
+    return (
+      <RoutingReadbackPage
+        page={page}
+        bundle={bundle}
+        client={client}
+        kind="routing.pim"
+        headline="Multicast (PIM) section readback from the live FRR running-config. Segment-routing/MPLS state is not exposed by this parser."
+      />
+    );
+  }
+  if (page.id === "P037") {
+    return (
+      <RoutingReadbackPage
+        page={page}
+        bundle={bundle}
+        client={client}
+        kind="routing.pim"
+        headline="EVPN/VXLAN readback from the live FRR running-config (address-family l2vpn evpn sections)."
+      />
+    );
+  }
+  if (page.id === "P038") {
+    return (
+      <RoutingReadbackPage
+        page={page}
+        bundle={bundle}
+        client={client}
+        kind="routing.pim"
+        headline="Multicast / discovery forwarding readback from the live FRR running-config (PIM sections)."
+      />
+    );
+  }
+  if (page.id === "P040") {
+    return (
+      <RoutingReadbackPage
+        page={page}
+        bundle={bundle}
+        client={client}
+        kind="routing.vrrp"
+        headline="VRRP instance readback from the keepalived configuration. VRRP is not FRR; keepalived is the observation source."
+      />
+    );
+  }
+
+  if (page.id === "P067") {
+    return <QosSchedulePage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P082") {
+    return <IncidentsPage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P064") {
+    return <TelemetryPage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P060") {
+    return <CertificatesPage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P061") {
+    return <IntCAPage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P093") {
+    return <LabPage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P052") {
+    return <ExternalTunnelsPage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P039") {
+    return <TransitionPage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P062") {
+    return <AaaPage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P079") {
+    return <PrivacyPage page={page} bundle={bundle} />;
+  }
+
+  if (page.id === "P063") {
+    return <TimePage page={page} bundle={bundle} client={client} />;
+  }
+
+  if (page.id === "P076") {
+    return <TimePage page={page} bundle={bundle} client={client} />;
+  }
+
+  /* Contract-specific pages that must not fall through to the generic
+   * objects projection even when a kind is mapped. */
+  if (page.id === "P045") {
+    return <ConntrackPage page={page} bundle={bundle} client={client} />;
+  }
+  if (page.id === "P041") {
+    return (
+      <FirewallObjectsPage
+        page={page}
+        bundle={bundle}
+        client={client}
+        kind="network.firewall.rule"
+      />
+    );
+  }
+  if (page.id === "P043") {
+    return (
+      <FirewallObjectsPage
+        page={page}
+        bundle={bundle}
+        client={client}
+        kind="network.firewall.rule"
+        natOnly
+      />
+    );
+  }
+  if (page.id === "P044") {
+    return (
+      <FirewallObjectsPage
+        page={page}
+        bundle={bundle}
+        client={client}
+        kind="network.firewall.set"
+      />
+    );
+  }
 
   if (kind && OBJECTS_COLUMNS[kind]) {
     return (
@@ -290,10 +553,14 @@ export function PagesRouter({ route, navigate, bundle, client }: PageContext) {
       return <CandidatePage page={page} bundle={bundle} client={client} />;
     case "P025":
       return <OverviewWifiPage page={page} bundle={bundle} client={client} />;
+    case "P026":
+      return <Ipv6PdPage page={page} bundle={bundle} client={client} />;
     case "P051":
       return <SubscriptionsPage page={page} bundle={bundle} client={client} />;
     case "P068":
       return <BackupPage page={page} bundle={bundle} client={client} />;
+    case "P069":
+      return <OtaUpdatesPage page={page} bundle={bundle} client={client} />;
     case "P072":
       return <UpsPage page={page} bundle={bundle} client={client} />;
     case "P006":
@@ -304,10 +571,7 @@ export function PagesRouter({ route, navigate, bundle, client }: PageContext) {
       return <AboutPage page={page} bundle={bundle} client={client} />;
     case "P003":
     case "P004":
-    case "P005":
-    case "P069":
     case "P070":
-    case "P071":
     case "P074":
     case "P075":
     case "P076":
@@ -327,14 +591,23 @@ export function PagesRouter({ route, navigate, bundle, client }: PageContext) {
     case "P007":
       return <InterfacesLivePage page={page} bundle={bundle} client={client} />;
     case "P008":
-    case "P009":
+      return <BridgesPage page={page} bundle={bundle} client={client} />;
     case "P010":
+      return <LoopProtectionPage page={page} bundle={bundle} client={client} />;
     case "P011":
-    case "P012":
+      return <DiscoveryPage page={page} bundle={bundle} client={client} />;
     case "P013":
+      return <MirroringPage page={page} bundle={bundle} />;
     case "P014":
+      return <MacsecPage page={page} bundle={bundle} client={client} />;
     case "P015":
+      return <AccelerationPage page={page} bundle={bundle} client={client} />;
     case "P016":
+      return <OamPage page={page} bundle={bundle} />;
+    case "P009":
+      return <BondsPage page={page} bundle={bundle} client={client} />;
+    case "P012":
+      return <PortSecurityPage page={page} bundle={bundle} client={client} />;
       return (
         <InterfaceSubareaPage
           page={page}
@@ -349,15 +622,11 @@ export function PagesRouter({ route, navigate, bundle, client }: PageContext) {
     case "P019":
       return <MultiwanPage page={page} bundle={bundle} client={client} />;
     case "P018":
+      return <ModemsPage page={page} bundle={bundle} client={client} />;
     case "P020":
+      return <PathQualityPage page={page} bundle={bundle} client={client} />;
     case "P021":
-      return (
-        <WanSubareaStub
-          page={page}
-          bundle={bundle}
-          spec={WanSubareaSpecs[page.id] ?? { columns: [], endpoint: "" }}
-        />
-      );
+      return <DdnsPage page={page} bundle={bundle} client={client} />;
 
     /* — LAN — */
     case "P022":
@@ -371,18 +640,10 @@ export function PagesRouter({ route, navigate, bundle, client }: PageContext) {
     case "P030":
       return <BgpPage page={page} bundle={bundle} client={client} />;
     case "P028":
-    case "P029":
+      return <RouterProxyPage page={page} client={client} />;
     case "P031":
     case "P032":
-    case "P033":
     case "P034":
-    case "P035":
-    case "P036":
-    case "P037":
-    case "P038":
-    case "P039":
-    case "P040":
-    case "P067":
       return (
         <RoutingSubareaStub
           page={page}
@@ -411,6 +672,7 @@ export function PagesRouter({ route, navigate, bundle, client }: PageContext) {
     case "P049":
       return <XrayServersPage page={page} bundle={bundle} client={client} />;
     case "P050":
+      return <XrayCenterPage page={page} bundle={bundle} client={client} />;
     case "P052":
       return (
         <TunnelSubareaStub
@@ -423,13 +685,13 @@ export function PagesRouter({ route, navigate, bundle, client }: PageContext) {
     /* — Services — */
     case "P058":
       return <ServicesLivePage page={page} bundle={bundle} client={client} />;
+    case "P066":
+      return <PortalPage page={page} bundle={bundle} client={client} />;
     case "P059":
+      return <SitesLivePage page={page} bundle={bundle} client={client} />;
     case "P060":
     case "P061":
-    case "P062":
-    case "P063":
     case "P064":
-    case "P066":
       return (
         <ServicesSubareaStub
           page={page}
@@ -453,11 +715,13 @@ export function PagesRouter({ route, navigate, bundle, client }: PageContext) {
       return <MonitoringPage page={page} bundle={bundle} client={client} />;
     case "P091":
       return <DoctorPage page={page} bundle={bundle} client={client} />;
+    case "P085":
+      return <AuditPage page={page} bundle={bundle} client={client} />;
+    case "P086":
+      return <ExplainPage page={page} bundle={bundle} client={client} />;
     case "P082":
     case "P083":
     case "P084":
-    case "P085":
-    case "P086":
     case "P088":
     case "P092":
       return (
@@ -467,6 +731,8 @@ export function PagesRouter({ route, navigate, bundle, client }: PageContext) {
           spec={LogsSubareaSpecs[page.id] ?? { columns: [], endpoint: "" }}
         />
       );
+    case "P071":
+      return <CapabilitiesPage page={page} bundle={bundle} client={client} />;
     case "P090":
       return (
         <SpeedLabPage

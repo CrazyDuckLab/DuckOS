@@ -82,7 +82,7 @@ files in one commit. Inspect the staged diff before committing.
 
 The editing and orchestration checkout lives on the Mac. Remote SSH development
 and ad-hoc file synchronization are not part of the workflow. A Linux system
-such as `duck-dev-01` is a build/test target only: it receives an exact
+such as `duck-lab-a` is a build/test target only: it receives an exact
 committed revision from `CrazyDuckLab/DuckOS` through GitHub.
 
 Do not install, configure, or modify a shared qualification target without

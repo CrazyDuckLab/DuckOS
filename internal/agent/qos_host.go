@@ -84,10 +84,27 @@ func (h *QoSHost) QoS(ctx context.Context) (qos.Status, error) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if _, err := h.controller.PreviewState(ctx); err != nil {
+	st, err := h.controller.PreviewState(ctx)
+	if err != nil {
 		h.state.MarkError(err.Error())
 	}
-	return h.state.Status(), nil
+	status := h.state.Status()
+	// The operator sees the actual pending state: effects are live, the
+	// durable commit awaits explicit confirmation before the deadline
+	// (F2). Loading this after a page reload still shows the awaiting
+	// plan — the durable runner journal, not in-memory UI state, is the
+	// source.
+	if st.AwaitingConfirm {
+		status.Pending = &qos.PendingInfo{
+			AwaitingConfirm: true,
+			ConfirmDeadline: st.ConfirmDeadline,
+			Steps:           st.Steps,
+		}
+	}
+	if errors.Is(err, qos.ErrRecoveryRequired) {
+		status.RecoveryRequired = true
+	}
+	return status, nil
 }
 
 // Apply applies a Plan through the controller. The
@@ -128,6 +145,13 @@ func (h *QoSHost) Apply(ctx context.Context, p qos.Plan) (qos.ApplyOutcome, erro
 		// reflect a partially applied plan.
 		return out, err
 	}
+	// F2 pending honesty: an awaiting-confirm apply is NOT the active
+	// plan yet — publishing its topology as applied would fake a
+	// committed state. The topology publishes on Confirm; the outcome
+	// already carries awaitingConfirm + deadline for the operator UI.
+	if out.AwaitingConfirm {
+		return out, nil
+	}
 	if err := h.commitAppliedTopology(synthetic); err != nil {
 		h.markError(err.Error())
 		return out, err
@@ -139,6 +163,33 @@ func (h *QoSHost) Apply(ctx context.Context, p qos.Plan) (qos.ApplyOutcome, erro
 
 // Rollback asks the controller to restore the
 // previous plan. The host records the outcome.
+// Confirm commits the awaiting plan (F2): the effects are live and the
+// durable commit was waiting for the operator's explicit confirmation
+// inside the window.
+func (h *QoSHost) Confirm(ctx context.Context) (qos.ApplyOutcome, error) {
+	if h == nil {
+		return qos.ApplyOutcome{}, errors.New("agent: qos host is nil")
+	}
+	if h.controller == nil {
+		return qos.ApplyOutcome{Error: "qos controller not configured"}, errors.New("qos: controller not configured")
+	}
+	h.mu.Lock()
+	controller := h.controller
+	h.mu.Unlock()
+	out, err := controller.Confirm(ctx)
+	if err != nil {
+		h.markError(err.Error())
+		return out, err
+	}
+	if err := h.commitAppliedTopology(topologyFromPlan(controller.Current())); err != nil {
+		h.markError(err.Error())
+		return out, err
+	}
+	h.state.MarkApplied(out.EndedAt)
+	h.notifyApplied(out.EndedAt)
+	return out, nil
+}
+
 func (h *QoSHost) Rollback(ctx context.Context) (qos.ApplyOutcome, error) {
 	if h == nil {
 		return qos.ApplyOutcome{}, errors.New("agent: qos host is nil")
@@ -153,6 +204,14 @@ func (h *QoSHost) Rollback(ctx context.Context) (qos.ApplyOutcome, error) {
 	if err != nil {
 		h.markError(err.Error())
 		return out, err
+	}
+	// F2: a committed-plan rollback lands as a NEW pending awaiting
+	// confirmation — publishing the restored topology as applied would
+	// fake a committed state before its own confirm window completes.
+	// The pending is already visible through the controller/runner
+	// journal; committed topology publishes only on Confirm.
+	if out.AwaitingConfirm {
+		return out, nil
 	}
 	if err := h.commitAppliedTopology(topologyFromPlan(controller.Current())); err != nil {
 		h.markError(err.Error())

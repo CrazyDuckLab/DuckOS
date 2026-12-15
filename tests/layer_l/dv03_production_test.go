@@ -54,6 +54,11 @@ import (
 	"github.com/CrazyDuckLab/DuckOS/internal/qos"
 )
 
+// dv03AssertionKey mirrors the assertion secret api.New receives in
+// every dv03 fixture, so the forwarded identity the API signs is the
+// one the agent re-authorizes before the QoS mutator runs.
+const dv03AssertionKey = "synthetic-dv03-test-token-not-a-real-credential-98765432101234567"
+
 // dv03Fixture wires the production QoS chain end-to-end:
 // Engine -> real Unix-socket Transport -> agent ->
 // safeapply.Controller -> qos.LinuxRunner -> real /sbin/tc.
@@ -107,13 +112,17 @@ func newDV03Fixture(t *testing.T) *dv03Fixture {
 	}
 	ah := agent.NewHandler(nil)
 	ah.EnableQoS(qosHost)
+	// The API forwards the operator identity signed with the same
+	// assertion key api.New was given; the agent re-authorizes QoS
+	// mutations against it before the mutator runs.
+	ah.EnableQoSAccess(identity.ForwardedAccess{Secret: dv03AssertionKey})
 	go func() { _ = http.Serve(listener, ah) }()
 
 	eng := engine.New(sockPath, "test")
 	webDir := filepath.Join(dir, "web")
 	os.MkdirAll(webDir, 0o755)
 	os.WriteFile(filepath.Join(webDir, "index.html"), []byte("<!doctype html>"), 0o600)
-	apiHandler, err := api.New(eng, "synthetic-dv03-test-token-not-a-real-credential-98765432101234567", "127.0.0.1:38083", webDir)
+	apiHandler, err := api.New(eng, dv03AssertionKey, "127.0.0.1:38083", webDir)
 	if err != nil {
 		t.Fatalf("api.New: %v", err)
 	}
@@ -121,7 +130,7 @@ func newDV03Fixture(t *testing.T) *dv03Fixture {
 	os.MkdirAll(identDir, 0o700)
 	ident, _ := identity.Open(identDir)
 	ident.Enroll("duckdev-dv03", "owner-secret-password-1234")
-	bearer, _, _ := ident.Login("duckdev-dv03", "owner-secret-password-1234")
+	bearer, _, _ := ident.Login("duckdev-dv03", "owner-secret-password-1234", "198.51.100.7")
 	apiHandler.EnableIdentity(ident)
 	apiSrv := httptest.NewServer(apiHandler)
 	f := &dv03Fixture{
@@ -374,6 +383,10 @@ func TestDV03ProductionPathRollbackFailureRecoveryRequired(t *testing.T) {
 	})
 	ah := agent.NewHandler(nil)
 	ah.EnableQoS(qosHost)
+	// The API forwards the operator identity signed with the same
+	// assertion key api.New was given; the agent re-authorizes QoS
+	// mutations against it before the mutator runs.
+	ah.EnableQoSAccess(identity.ForwardedAccess{Secret: dv03AssertionKey})
 	go func() { _ = http.Serve(listener, ah) }()
 
 	eng := engine.New(sockPath, "test")
@@ -391,7 +404,7 @@ func TestDV03ProductionPathRollbackFailureRecoveryRequired(t *testing.T) {
 	ident, _ := identity.Open(identDir)
 	t.Cleanup(func() { _ = ident.Close() })
 	ident.Enroll("duckdev-dv03", "owner-secret-password-1234")
-	bearer, _, _ := ident.Login("duckdev-dv03", "owner-secret-password-1234")
+	bearer, _, _ := ident.Login("duckdev-dv03", "owner-secret-password-1234", "198.51.100.7")
 	apiHandler.EnableIdentity(ident)
 	apiSrv := httptest.NewServer(apiHandler)
 	t.Cleanup(func() { apiSrv.Close() })

@@ -94,7 +94,7 @@ func newFRRFixture(t *testing.T) *frrFixture {
 	if err != nil {
 		t.Fatalf("frr.NewRuntime: %v", err)
 	}
-	host := agent.NewFRRHost(runtime)
+	host := agent.NewFRRHost(runtime, nil)
 	if host == nil {
 		t.Fatal("FRRHost refused to register (nil runtime)")
 	}
@@ -252,7 +252,7 @@ func TestDV09_NegativeInvalidConfig(t *testing.T) {
 			"routerID": "10.250.100.1",
 		}},
 	})
-	_, err := eng.FRRApply(context.Background(), body)
+	_, err := eng.FRRApply(context.Background(), "qa-token", body)
 	if err == nil {
 		t.Fatalf("invalid config accepted")
 	}
@@ -267,7 +267,7 @@ func TestDV09_NegativeInvalidConfig(t *testing.T) {
 func TestDV09_NegativeAgentUnavailable(t *testing.T) {
 	deadEng := engine.New(filepath.Join(os.TempDir(), "duckos-dv09-dead.sock"), "test")
 	body, _ := json.Marshal(map[string]any{"daemons": []string{"zebra"}})
-	_, err := deadEng.FRRApply(context.Background(), body)
+	_, err := deadEng.FRRApply(context.Background(), "qa-token", body)
 	if err == nil {
 		t.Fatalf("unavailable agent accepted")
 	}
@@ -286,7 +286,7 @@ func TestDV09_HealthFailureUnadvertise(t *testing.T) {
 	cfg := bgpConfig("duck-dv09-h", "65001", "10.250.100.1",
 		"10.250.0.2", "65002", "198.51.100.0/24")
 	body, _ := json.Marshal(cfg)
-	if _, err := eng.FRRApply(context.Background(), body); err != nil {
+	if _, err := eng.FRRApply(context.Background(), "qa-token", body); err != nil {
 		t.Fatalf("advertise: %v", err)
 	}
 	// Confirm advertised.

@@ -236,12 +236,23 @@ describe("ObjectsPage — real Create / Edit / Delete wiring", () => {
       blastRadius: [{ kind: "network.interface", count: 1 }],
     };
     const apply: ConfigApplyResponse = {
-      transactionId: "tx-1",
-      deadline: Date.now() + 30_000,
+      id: "tx-1",
+      baseRevision: "rev-1",
+      phase: "awaiting-confirmation",
+      deadline: new Date(Date.now() + 30_000).toISOString(),
+      remainingMs: 30_000,
+      supportedActions: ["confirm", "rollback"],
     };
     const confirm: ConfigConfirmResponse = {
       transactionId: "tx-1",
-      revision: "rev-2",
+      phase: "committed",
+      receipt: {
+        transactionId: "tx-1",
+        baseRevision: "rev-1",
+        newRevision: "rev-2",
+        completedAt: new Date().toISOString(),
+        outcome: "committed",
+      },
     };
     vi.spyOn(client, "configDiff").mockResolvedValue({
       ok: true,

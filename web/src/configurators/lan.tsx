@@ -1,3 +1,4 @@
+import { uiLabel } from "../i18n/v4-strings";
 /**
  * DuckOS V1 — LAN / VLAN area configurators (P022–P026).
  *
@@ -103,7 +104,9 @@ export function NetworksLivePage({
         onChange={setQuery}
         placeholder="Find an interface or subnet"
         right={
-          <span className="v1-subtle v1-fs-xs">{subnets.length} addresses</span>
+          <span className="v1-subtle v1-fs-xs">
+            {subnets.length} {uiLabel(state.locale, "addresses")}
+          </span>
         }
       />
       <DataTable
@@ -111,7 +114,7 @@ export function NetworksLivePage({
         rowKey={(s, i) => `${s.iface}-${s.family}-${s.address}-${i}`}
         pageSize={25}
         initialSort={{ key: "iface", direction: "asc" }}
-        emptyState="No subnets observed."
+        emptyState={uiLabel(state.locale, "No subnets observed.")}
         selectedRowKey={selectedKey}
         onRowClick={(row) => {
           const iface = result.data.interfaces.find(
@@ -143,7 +146,7 @@ export function NetworksLivePage({
                 className="v1-pill"
                 data-state={s.state.toLowerCase() === "up" ? "good" : "warn"}
               >
-                {s.state}
+                {uiLabel(state.locale, s.state)}
               </span>
             ),
           },
@@ -164,6 +167,7 @@ export function ClientsPage({
   bundle: Messages;
   client: APIClient;
 }) {
+  const { state } = usePrefs();
   const [result, setResult] = useState<FetchResult<Overview> | null>(null);
   useEffect(() => {
     const ctl = new AbortController();
@@ -235,7 +239,7 @@ export function ClientsPage({
                 className="v1-pill"
                 data-state={i.state.toLowerCase() === "up" ? "good" : "warn"}
               >
-                {i.state}
+                {uiLabel(state.locale, i.state)}
               </span>
             ),
           },

@@ -12,7 +12,11 @@ model compatibility. API and IPC use the same versioned observation envelope.
 These observation endpoints accept no query/body and perform no host mutation.
 Local [identity](identity.md), [network preview](network-preview.md) and
 [offline flow simulation](network-simulation.md) have separate authenticated
-contracts. Errors are JSON and
+contracts. This file covers the observation envelope only — it is not the full
+API inventory. The authoritative, machine-readable list of every admitted
+route (path, methods, surface, auth class, mutating flag) is served live at
+`GET /api/v1/api-surface` and pinned by `internal/api/api_surface.go`; new
+routes must be added there or the server refuses admission. Errors are JSON and
 do not contain raw command stderr, tokens or file contents. Unknown API routes
 are errors, not the SPA entry point. Transport error HTTP 503 differs from a
 successful partial observation with `issues`. Consumers must show collection

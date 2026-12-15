@@ -7,9 +7,16 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"sort"
+	"strings"
 )
 
 const maxNFTSnapshotBytes = 512 << 10
+
+// OwnedTable is the exclusively enrolled network-core table. The firewall
+// rule module owns a separate table (fwrules.TableName) decoded through the
+// same contract via DecodeNFTSnapshotForTable.
+const OwnedTable = "duckos"
 
 // NFTSnapshot is kernel readback of the exclusively enrolled inet/duckos table.
 // It belongs in the private Agent recovery journal, never in mutation input.
@@ -19,6 +26,14 @@ type NFTSnapshot struct {
 }
 
 func DecodeNFTSnapshot(raw []byte) (NFTSnapshot, error) {
+	return DecodeNFTSnapshotForTable(raw, OwnedTable)
+}
+
+// DecodeNFTSnapshotForTable decodes an `nft --json list table` readback that
+// must belong to exactly one owned table: the named inet table, with chains
+// and rules scoped to it. Any object outside that table, any malformed or
+// unsupported object, and any incomplete envelope fails closed.
+func DecodeNFTSnapshotForTable(raw []byte, table string) (NFTSnapshot, error) {
 	var wire struct {
 		NFTables *[]json.RawMessage `json:"nftables"`
 	}
@@ -41,10 +56,14 @@ func DecodeNFTSnapshot(raw []byte) (NFTSnapshot, error) {
 		}
 		s.Objects = append(s.Objects, append(json.RawMessage(nil), rawObject...))
 	}
-	return s, s.Validate()
+	return s, s.validateForTable(table)
 }
 
 func (s NFTSnapshot) Validate() error {
+	return s.validateForTable(OwnedTable)
+}
+
+func (s NFTSnapshot) validateForTable(table string) error {
 	if len(s.Objects) > 4096 {
 		return errors.New("too many nft objects")
 	}
@@ -60,9 +79,6 @@ func (s NFTSnapshot) Validate() error {
 			return errors.New("invalid nft object")
 		}
 		for kind, body := range object {
-			if kind != "table" && kind != "chain" && kind != "rule" {
-				return errors.New("unsupported nft recovery object")
-			}
 			var scope struct {
 				Family string `json:"family"`
 				Name   string `json:"name"`
@@ -71,13 +87,26 @@ func (s NFTSnapshot) Validate() error {
 			if json.Unmarshal(body, &scope) != nil || scope.Family != "inet" {
 				return errors.New("nft object outside owned family")
 			}
-			if kind == "table" {
-				if scope.Name != "duckos" {
+			switch {
+			case kind == "table":
+				if scope.Name != table {
 					return errors.New("nft table outside owned scope")
 				}
 				tables++
-			} else if scope.Table != "duckos" {
+			case scope.Table != table:
 				return errors.New("nft object outside owned table")
+			case kind == "chain" || kind == "rule":
+				// chains and rules are the renderer's everyday objects
+			case kind == "set" && table == OwnedTable && (scope.Name == "tunnel_nets" || scope.Name == "tunnel_nets6"):
+				// The declared tunnelled-client sets are the ONE owned
+				// non-chain object family the renderer places in the
+				// managed table (live witness: outputs/codex-handoff-
+				// da7dbeb-reaccept — the first ordinary apply on the new
+				// render rolled back at the readback because the set was
+				// not part of this contract). Any other set stays
+				// foreign.
+			default:
+				return errors.New("unsupported nft recovery object")
 			}
 		}
 	}
@@ -100,6 +129,26 @@ func (s NFTSnapshot) Fingerprint() (string, error) {
 	}
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:]), nil
+}
+
+// WithoutCommentRules drops rule objects whose comment carries the
+// given marker (agent-owned inserts inside the engine-rendered chain).
+// Everything else — tables, chains, unmarked rules — passes through.
+func (s NFTSnapshot) WithoutCommentRules(marker string) NFTSnapshot {
+	out := NFTSnapshot{Objects: make([]json.RawMessage, 0, len(s.Objects))}
+	for _, raw := range s.Objects {
+		var probe struct {
+			Rule *struct {
+				Comment string `json:"comment,omitempty"`
+			} `json:"rule"`
+		}
+		if json.Unmarshal(raw, &probe) == nil && probe.Rule != nil &&
+			strings.Contains(probe.Rule.Comment, marker) {
+			continue
+		}
+		out.Objects = append(out.Objects, raw)
+	}
+	return out
 }
 
 func (s NFTSnapshot) stableObjects() ([]any, error) {
@@ -131,6 +180,35 @@ func (s NFTSnapshot) stableObjects() ([]any, error) {
 		}
 		objects = append(objects, object)
 	}
+	// Canonical object order: the kernel enumerates the table's objects
+	// interleaved, and an installed forwarding barrier lands between the
+	// chains and a declared set in one capture while the guarded
+	// expectation inserts it before the first rule — two captures of one
+	// logical table must fingerprint identically regardless of that
+	// interleaving (live witness: outputs/codex-handoff-da7dbeb-reaccept
+	// — the network recovery latched "managed firewall differs" because
+	// the barrier chain sat on opposite sides of the tunnel_nets set in
+	// the recorded and live captures). Group by kind — tables, sets,
+	// chains, then rules in capture order (the rules' relative order IS
+	// the semantic chain order) — and every comparison downstream
+	// (apply drift, boot verify, recovery verify) sees one canonical
+	// form.
+	rank := func(object map[string]map[string]any) int {
+		for kind := range object {
+			switch kind {
+			case "table":
+				return 0
+			case "set":
+				return 1
+			case "chain":
+				return 2
+			}
+		}
+		return 3
+	}
+	sort.SliceStable(objects, func(i, j int) bool {
+		return rank(objects[i].(map[string]map[string]any)) < rank(objects[j].(map[string]map[string]any))
+	})
 	return objects, nil
 }
 

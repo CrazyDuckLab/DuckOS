@@ -24,7 +24,7 @@
 //	                      AllowedIPs / wrong server id /
 //	                      agent-unavailable (no host)
 //
-// The test runs against the duck-dev-01 Linux fixture,
+// The test runs against the duck-lab-a Linux fixture,
 // in the host namespace (kernel module does not load
 // inside per-netns link_ops). Each Server / Peer uses
 // a random interface suffix to fit IFNAMSIZ=16. The

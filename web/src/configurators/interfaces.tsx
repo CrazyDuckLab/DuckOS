@@ -1,3 +1,4 @@
+import { uiLabel } from "../i18n/v4-strings";
 /**
  * DuckOS V1 — Interfaces area configurators (P007–P016).
  *
@@ -155,7 +156,7 @@ export function InterfacesTable({
                 : "unknown"
           }
         >
-          {i.state}
+          {uiLabel(state.locale, i.state)}
         </span>
       ),
       width: "100px",
@@ -202,30 +203,30 @@ export function InterfacesTable({
           <SearchField
             value={query}
             onChange={setQuery}
-            placeholder="Find an interface or address"
+            placeholder={uiLabel(state.locale, "Find an interface or address")}
           />
         }
         right={
           <>
             <Segmented
-              label="Family"
+              label={uiLabel(state.locale, "Family")}
               value={family}
               onChange={setFamily}
               options={[
-                { value: "all", label: "All" },
+                { value: "all", label: uiLabel(state.locale, "All") },
                 { value: "ipv4", label: "IPv4" },
                 { value: "ipv6", label: "IPv6" },
               ]}
             />
             <Segmented
-              label="State"
+              label={uiLabel(state.locale, "State")}
               value={stateFilter}
               onChange={setStateFilter}
               options={[
-                { value: "all", label: "All" },
-                { value: "up", label: "Up" },
-                { value: "down", label: "Down" },
-                { value: "unknown", label: "Unknown" },
+                { value: "all", label: uiLabel(state.locale, "All") },
+                { value: "up", label: uiLabel(state.locale, "Up") },
+                { value: "down", label: uiLabel(state.locale, "Down") },
+                { value: "unknown", label: uiLabel(state.locale, "Unknown") },
               ]}
             />
           </>
@@ -237,7 +238,7 @@ export function InterfacesTable({
         rowKey={(r) => `${r.index}-${r.name}`}
         pageSize={pageSize ?? 25}
         initialSort={{ key: "name", direction: "asc" }}
-        emptyState="No interfaces match this view."
+        emptyState={uiLabel(state.locale, "No interfaces match this view.")}
         bundle={bundle}
         selectedRowKey={selectedKey}
         onRowClick={

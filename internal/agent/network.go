@@ -20,11 +20,12 @@ import (
 const NetworkPrefix = "/agent/v1/network/"
 
 type NetworkStatus struct {
-	Version  int                `json:"version"`
-	Current  state.Revision     `json:"current"`
-	Pending  *state.Transaction `json:"pending"`
-	Outcomes []state.Outcome    `json:"outcomes"`
-	Job      safeapply.Job      `json:"job"`
+	Version  int                          `json:"version"`
+	Router   *network.RouterServiceStatus `json:"router,omitempty"`
+	Current  state.Revision               `json:"current"`
+	Pending  *state.Transaction           `json:"pending"`
+	Outcomes []state.Outcome              `json:"outcomes"`
+	Job      safeapply.Job                `json:"job"`
 	// Startup is the second-stage cold-boot state. "pending" means the Agent
 	// is still capturing live kernel state; "ready" means the live state
 	// matches the durable intent and the service is admitting work;
@@ -75,14 +76,15 @@ func (s *startupState) set(state, errMsg string) {
 // and startup recovery succeed. It does not create a store or choose an adapter.
 // The API process must never construct or supply the privileged adapter.
 type NetworkService struct {
-	mu          sync.Mutex
-	closed      bool
-	controlBusy bool
-	controls    sync.WaitGroup
-	controller  *safeapply.Controller
-	worker      *safeapply.Worker
-	slots       chan struct{}
-	startup     *startupState
+	mu           sync.Mutex
+	closed       bool
+	controlBusy  bool
+	controls     sync.WaitGroup
+	controller   *safeapply.Controller
+	worker       *safeapply.Worker
+	slots        chan struct{}
+	startup      *startupState
+	routerStatus func() network.RouterServiceStatus
 }
 
 func NewNetworkService(controller *safeapply.Controller) (*NetworkService, error) {
@@ -166,7 +168,12 @@ func (s *NetworkService) status() (NetworkStatus, error) {
 		fmt.Fprintf(os.Stderr, "agent: status worker.Status err=%v\n", err)
 		return NetworkStatus{}, err
 	}
-	return NetworkStatus{
+	var router *network.RouterServiceStatus
+	if s.routerStatus != nil {
+		status := s.routerStatus()
+		router = &status
+	}
+	return NetworkStatus{Router: router,
 		Version:  1,
 		Current:  snap.Current,
 		Pending:  snap.Pending,
@@ -199,6 +206,15 @@ func (h *Handler) serveNetwork(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Allow", method)
 		problem(w, 405, "method_not_allowed")
 		return
+	}
+	// F3: the mutation operations re-authorize the forwarded operator
+	// identity at the agent boundary (ConfigureNetwork), exactly like
+	// the other privileged hosts. Reads stay on the root-only IPC
+	// surface; a nil access keeps every mutation fail-closed.
+	if method == http.MethodPost {
+		if !h.authorizeNetwork(w, r) {
+			return
+		}
 	}
 	s := h.network
 	select {
@@ -323,4 +339,77 @@ func networkJSON(w http.ResponseWriter, code int, value any) {
 	}
 	w.WriteHeader(code)
 	_, _ = w.Write(data)
+}
+
+// CurrentCandidate returns the journaled current network
+// configuration and its revision id. The WAN composer uses
+// it as the base for delta candidates.
+func (s *NetworkService) CurrentCandidate() (json.RawMessage, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, "", errors.New("network service is closed")
+	}
+	snapshot, err := s.controller.Status()
+	if err != nil {
+		return nil, "", err
+	}
+	return snapshot.Current.Config, snapshot.Current.ID, nil
+}
+
+// CommittedRevision returns the committed revision's origin together
+// with its configuration. The boot firewall reconcile uses the origin
+// to distinguish a real committed configuration (owner apply) from the
+// fresh-install bootstrap placeholder (actor=system, reason=initialize)
+// — restoring the placeholder's render would install an input chain
+// with no management-interface accept and blackhole the host.
+func (s *NetworkService) CommittedRevision() (actor, reason string, config json.RawMessage, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return "", "", nil, errors.New("network service is closed")
+	}
+	snapshot, err := s.controller.Status()
+	if err != nil {
+		return "", "", nil, err
+	}
+	return snapshot.Current.Actor, snapshot.Current.Reason, snapshot.Current.Config, nil
+}
+
+// SubmitCandidate admits a composed candidate into the same
+// journal-first pipeline the public network API uses
+// (validation, journal, apply, verify, confirmation window,
+// automatic rollback). requestID may be empty for a
+// generated one.
+func (s *NetworkService) SubmitCandidate(expected, requestID string, candidate json.RawMessage, actor, reason string, confirmWindow time.Duration) (safeapply.Job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.controlBusy {
+		return safeapply.Job{}, errors.New("network service is busy or closed")
+	}
+	if s.startup.State() != "ready" {
+		return safeapply.Job{}, errors.New("network startup is incomplete")
+	}
+	if requestID == "" {
+		return s.worker.Submit(expected, candidate, actor, reason, confirmWindow)
+	}
+	return s.worker.SubmitRequest(expected, requestID, candidate, actor, reason, confirmWindow)
+}
+
+// TransactionStatus exposes the pending transaction state
+// (phase, id) for composed-candidate callers.
+func (s *NetworkService) TransactionStatus() (safeapply.Job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	job, _, err := s.worker.Status()
+	return job, err
+}
+
+// ConfirmTransaction / RollbackTransaction drive the
+// confirmation window for candidates admitted through
+// SubmitCandidate. Both are fire-and-forget like the IPC
+// path: the worker serializes.
+func (s *NetworkService) ConfirmTransaction(id string) { go func() { _ = s.controller.Confirm(id) }() }
+func (s *NetworkService) RollbackTransaction(id string) {
+	go func() { _ = s.controller.Rollback(id) }()
 }

@@ -178,7 +178,7 @@ func (s *Store) Put(id, purpose string, plaintext []byte) (Reference, error) {
 	if err != nil {
 		return Reference{}, ErrRecord
 	}
-	next := database{Version: 1, KeyID: s.db.KeyID, Records: append(append([]storedRecord{}, s.db.Records...), storedRecord{Reference: ref, Envelope: envelope})}
+	next := database{Version: 1, KeyID: s.db.KeyID, Records: append(append([]storedRecord{}, s.db.Records...), storedRecord{Reference: ref, Envelope: envelope}), Tombstones: append([]tombstone(nil), s.db.Tombstones...)}
 	raw, err := json.Marshal(next)
 	if err != nil || len(raw) > state.MaxConfigBytes {
 		return Reference{}, ErrRecord

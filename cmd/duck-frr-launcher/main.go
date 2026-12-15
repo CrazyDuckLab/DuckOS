@@ -87,6 +87,7 @@ import (
 	"os/signal"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -101,7 +102,56 @@ import (
 var (
 	frrUidFlag = flag.Int("frr-uid", 0, "uid of the frr service user")
 	frrGidFlag = flag.Int("frr-gid", 0, "gid of the frr service group")
+	// agentUIDFlag is the SO_PEERCRED gate: only the agent's uid may
+	// talk to this launcher. The default (-1) rejects every peer, so
+	// an unconfigured launcher fails closed.
+	agentUIDFlag = flag.Int("agent-uid", -1, "uid of the agent peer allowed on this socket; -1 rejects all peers")
 )
+
+// frrBinaries is the EXEC allowlist: the FRR daemons DuckOS starts.
+// Anything else — and anything containing path separators or dots —
+// is refused before the filesystem is touched (ADR-0002: the
+// launcher never accepts a caller-selected executable).
+var frrBinaries = map[string]bool{
+	"zebra": true,
+	"bgpd":  true,
+	"bfdd":  true,
+	"ldpd":  true,
+	"pimd":  true,
+}
+
+// frrPathspacePattern mirrors the agent-side pathspace contract
+// (internal/frr/runtime_linux.go) so a non-canonical pathspace is
+// rejected at the privileged boundary, not only at the renderer.
+var frrPathspacePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+
+// assertPeerCred is the SO_PEERCRED gate: the peer on a launcher
+// connection must present exactly the agent's uid. The 0660 socket
+// group limits who can connect at all; this check pins the peer.
+func assertPeerCred(conn net.Conn, wantUID uint32) error {
+	uc, ok := conn.(*net.UnixConn)
+	if !ok {
+		return errors.New("non-unix peer rejected")
+	}
+	raw, err := uc.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var cred *unix.Ucred
+	ctlErr := raw.Control(func(fd uintptr) {
+		cred, err = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+	})
+	if ctlErr != nil {
+		return ctlErr
+	}
+	if err != nil {
+		return err
+	}
+	if wantUID == ^uint32(0) || cred.Uid != wantUID {
+		return fmt.Errorf("peer UID %d rejected (want %d)", cred.Uid, wantUID)
+	}
+	return nil
+}
 
 // frrRunUser / frrRunGroup are the names we resolve via
 // NSS when the uid/gid flags are zero.
@@ -113,7 +163,10 @@ const (
 // launcherOnlyCaps is the set of capabilities dropped
 // from the launcher's bounding set BEFORE setresuid.
 // CAP_SETUID + CAP_SETGID are dropped so the FRR child
-// exec'd from this launcher never inherits them.
+// exec'd from this launcher never inherits them. CAP_CHOWN
+// is dropped for the same reason: the launcher uses it only
+// to hand the pathspace runtime dir to the frr identity —
+// the child itself must not be able to chown.
 //
 // CAP_SETPCAP is INTENTIONALLY NOT dropped. Debian FRR
 // 10.3's zebra calls cap_set_proc in privs_init and
@@ -126,7 +179,7 @@ const (
 // so the inherited Bnd is identical to what the FRR
 // child receives from file caps; this matches the Bnd
 // the Debian FRR package's own frr.service unit grants.
-var launcherOnlyCaps = []string{"setuid", "setgid"}
+var launcherOnlyCaps = []string{"setuid", "setgid", "chown"}
 
 func main() {
 	// We use a hand-rolled parser so the daemon mode
@@ -157,6 +210,17 @@ func runDaemon(args []string) {
 	listenAddr := fs.String("listen", "/run/duckos-agent/frr-launcher.sock", "unix socket listen path")
 	socketMode := fs.String("socket-mode", "0660", "permission mode for the unix socket")
 	socketGroup := fs.String("socket-group", "duckos", "group owner for the unix socket")
+	// The unit template (packaging/systemd/duck-frr-launcher.service)
+	// passes --agent-uid, and the accept-loop peer gate consumes it.
+	// These flags MUST be registered on THIS FlagSet: daemon mode never
+	// calls flag.Parse, so the package-level agentUIDFlag would stay at
+	// its fail-closed default (-1: reject every peer, including the
+	// agent), and an unregistered flag crashes the unit's ExecStart
+	// outright ("flag provided but not defined" — fresh-install
+	// witness, reaccept-9879dae).
+	daemonAgentUID := fs.Int("agent-uid", -1, "uid of the agent peer allowed on this socket; -1 rejects all peers")
+	daemonFrrUID := fs.Int("frr-uid", 0, "uid of the frr service user (0 = look up the frr service user)")
+	daemonFrrGID := fs.Int("frr-gid", 0, "gid of the frr service group (0 = look up the frr service group)")
 	if err := fs.Parse(args); err != nil {
 		die("frr-launcher daemon: %v", err)
 	}
@@ -164,6 +228,19 @@ func runDaemon(args []string) {
 	uid, gid, err := lookupFrrIds()
 	if err != nil {
 		die("frr-launcher daemon: %v", err)
+	}
+	if *daemonFrrUID != 0 {
+		uid = *daemonFrrUID
+	}
+	if *daemonFrrGID != 0 {
+		gid = *daemonFrrGID
+	}
+	agentUID := *daemonAgentUID
+	// Match the other launchers' convention: 0 pins the peer to this
+	// process's own uid (root in the installed composition, same as the
+	// agent). -1 keeps the fail-closed reject-all default.
+	if agentUID == 0 {
+		agentUID = os.Getuid()
 	}
 
 	tracker := NewTracker()
@@ -274,6 +351,18 @@ func runDaemon(args []string) {
 			fmt.Fprintf(os.Stderr, "frr-launcher daemon: accept: %v\n", err)
 			continue
 		}
+		// Peer authorization: the same SO_PEERCRED gate every other
+		// launcher enforces. The 0660 duckos socket limits who can
+		// connect at all; the uid check pins the peer to the agent so
+		// a compromised duck-api or any other duckos-group process
+		// cannot start, stop or list FRR daemons. The gate consumes
+		// the daemon-mode --agent-uid (parsed above), not the
+		// package-level default.
+		if err := assertPeerCred(conn, uint32(agentUID)); err != nil {
+			fmt.Fprintf(os.Stderr, "frr-launcher daemon: rejecting peer: %v\n", err)
+			conn.Close()
+			continue
+		}
 		handleConn(conn, uid, gid)
 	}
 }
@@ -370,6 +459,56 @@ func ssigname(sig os.Signal) string {
 	return sig.String()
 }
 
+// validateExecArgs enforces the launcher-side EXEC contract before
+// any privileged action: allowlisted binary, canonical pathspace,
+// and conf/log/pid paths confined to the pathspace's run directory
+// (/run/frr/<pathspace>/). The passthrough argv is restricted to the
+// exact flag shapes the agent sends — a peer cannot smuggle extra
+// arguments into the FRR child's exec.
+func validateExecArgs(args []string) (binary, pathspace, conf, logPath, pidFile string, passthrough []string, err error) {
+	if len(args) < 5 {
+		return "", "", "", "", "", nil, fmt.Errorf("usage: EXEC <binary> <pathspace> <config> <log> <pidfile> [args...]")
+	}
+	binary, pathspace, conf, logPath, pidFile = args[0], args[1], args[2], args[3], args[4]
+	passthrough = args[5:]
+	if binary == "" || strings.ContainsAny(binary, "./\\") || !frrBinaries[binary] {
+		return "", "", "", "", "", nil, fmt.Errorf("EXEC binary %q is not an allowlisted FRR daemon", binary)
+	}
+	if !frrPathspacePattern.MatchString(pathspace) {
+		return "", "", "", "", "", nil, fmt.Errorf("EXEC pathspace %q is not canonical", pathspace)
+	}
+	base := filepath.Clean("/run/frr/" + pathspace)
+	contained := func(p, suffix string) (string, error) {
+		if p == "" {
+			return "", fmt.Errorf("EXEC path is empty")
+		}
+		clean := filepath.Clean(p)
+		if !strings.HasPrefix(clean, base+"/") || !strings.HasSuffix(clean, suffix) {
+			return "", fmt.Errorf("EXEC path %q escapes %s", p, base)
+		}
+		return clean, nil
+	}
+	if conf, err = contained(conf, ".conf"); err != nil {
+		return "", "", "", "", "", nil, err
+	}
+	if logPath, err = contained(logPath, ".log"); err != nil {
+		return "", "", "", "", "", nil, err
+	}
+	if pidFile, err = contained(pidFile, ".pid"); err != nil {
+		return "", "", "", "", "", nil, err
+	}
+	if filepath.Base(pidFile) != binary+".pid" {
+		return "", "", "", "", "", nil, fmt.Errorf("EXEC pidfile %q must be named %s.pid", pidFile, binary)
+	}
+	allowed := map[string]bool{"-s": true, "90000000": true, "-i": true, pidFile: true}
+	for _, a := range passthrough {
+		if !allowed[a] {
+			return "", "", "", "", "", nil, fmt.Errorf("EXEC passthrough argument %q is not allowed", a)
+		}
+	}
+	return binary, pathspace, conf, logPath, pidFile, passthrough, nil
+}
+
 // daemonEXEC is the idempotent entry point for the EXEC
 // command. It reconciles the tracker with the requested
 // (binary, pathspace, sockDir):
@@ -398,11 +537,10 @@ func ssigname(sig os.Signal) string {
 // contract is consistent regardless of which side the
 // runtime reads first.
 func daemonEXEC(args []string, frrUid, frrGid int) (int, error) {
-	if len(args) < 5 {
-		return 0, fmt.Errorf("usage: EXEC <binary> <pathspace> <config> <log> <pidfile> [args...]")
+	binary, pathspace, _, _, pidFile, _, err := validateExecArgs(args)
+	if err != nil {
+		return 0, err
 	}
-	binary, pathspace, conf, logPath, pidFile := args[0], args[1], args[2], args[3], args[4]
-	passthrough := args[5:]
 	tr := daemonTracker()
 
 	// Idempotent path: existing tracked entry verified alive.
@@ -432,9 +570,43 @@ func daemonEXEC(args []string, frrUid, frrGid int) (int, error) {
 		tr.Forget(pathspace, binary)
 	}
 
+	// Adopt-before-fork (outputs/codex-handoff-93aa74c-reaccept):
+	// a pidfile may name an alive, identity-verified daemon this
+	// daemon does not track — the previous launcher exited before
+	// its rehydrate scan saw the pidfile, or the pidfile survived
+	// an agent Stop() that could not terminate the daemons (the
+	// zero-capability agent gets EPERM; Stop now preserves the
+	// pidfiles exactly for this re-adoption). Forking blindly in
+	// this state created a SECOND zebra/bgpd generation (live
+	// incident on duck-lab-b, 2026-12-05: both generations bound
+	// :179, BGP Idle). Re-adopt instead: same (pathspace, binary)
+	// identity, same tracker contract as rehydrate, no fork.
+	if pid := readPIDFile(pidFile); pid > 0 {
+		if err := isFRRProcess(pid, binary, pathspace); err == nil {
+			tr.Put(&TrackedFRR{
+				Binary:    binary,
+				Pathspace: pathspace,
+				PID:       pid,
+				StartedAt: time.Now().UTC(), // approximate: re-adopted
+				PidFile:   pidFile,
+				SockDir:   filepath.Dir(pidFile),
+				Cmdline:   "/usr/lib/frr/" + binary,
+			})
+			fmt.Fprintf(os.Stderr, "frr-launcher daemon: EXEC %s/%s: re-adopted alive pid %d from %s (no fork)\n", pathspace, binary, pid, pidFile)
+			return pid, nil
+		}
+	}
+
 	// Cold path: fork+exec the re-exec launcher, then
 	// wait for FRR to write its pidfile.
-	if _, err := execFRR(args, frrUid, frrGid); err != nil {
+	_, dropMsg, err := execFRR(args, frrUid, frrGid)
+	if err != nil {
+		// The child's drop-stage die() rode the drop-result pipe —
+		// surface it verbatim: the 5s pidfile timeout alone hid three
+		// consecutive real defects behind one unhelpful line.
+		if dropMsg != "" {
+			return 0, fmt.Errorf("%w (child: %s)", err, dropMsg)
+		}
 		return 0, err
 	}
 	// Poll the pidfile for up to 5s (FRR is fast; the
@@ -450,6 +622,9 @@ func daemonEXEC(args []string, frrUid, frrGid int) (int, error) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if pid <= 0 {
+		if dropMsg != "" {
+			return 0, fmt.Errorf("EXEC %s/%s: pidfile %s not written within 5s (child: %s)", pathspace, binary, pidFile, dropMsg)
+		}
 		return 0, fmt.Errorf("EXEC %s/%s: pidfile %s not written within 5s", pathspace, binary, pidFile)
 	}
 	// Identity gate. The PID written to the pidfile
@@ -471,9 +646,6 @@ func daemonEXEC(args []string, frrUid, frrGid int) (int, error) {
 		SockDir:   sockDir,
 		Cmdline:   "/usr/lib/frr/" + binary,
 	})
-	_ = conf
-	_ = logPath
-	_ = passthrough
 	return pid, nil
 }
 
@@ -533,33 +705,49 @@ func daemonSTOP(args []string) error {
 // /usr/lib/frr/<binary>. The parent returns the child's
 // PID. If the parent fails before fork, it returns an
 // error.
-func execFRR(args []string, frrUid, frrGid int) (int, error) {
+func execFRR(args []string, frrUid, frrGid int) (int, string, error) {
 	// EXEC <binary> <pathspace> <config> <log> <pidfile> [args...]
-	if len(args) < 5 {
-		return 0, fmt.Errorf("usage: EXEC <binary> <pathspace> <config> <log> <pidfile> [args...]")
+	binary, pathspace, conf, logPath, pidFile, passthrough, err := validateExecArgs(args)
+	if err != nil {
+		return 0, "", err
 	}
-	binary, pathspace, conf, logPath, pidFile := args[0], args[1], args[2], args[3], args[4]
-	passthrough := args[5:]
 
 	binPath := "/usr/lib/frr/" + binary
 	if _, err := os.Stat(binPath); err != nil {
-		return 0, fmt.Errorf("stat %s: %w", binPath, err)
+		return 0, "", fmt.Errorf("stat %s: %w", binPath, err)
 	}
 
 	// Ensure the parent dir for the FRR log file
-	// exists. The re-exec'd child (running as uid=frr
-	// after its privilege drop) creates the log file
-	// itself with O_CREATE and owns it as frr:frr.
-	// Pre-creating the file here as root:duckos was the
-	// cause of an EACCES loop: uid=frr is not in the
-	// duckos supplementary group, so an O_WRONLY open
-	// of a root:duckos 0664 file as uid=frr hits the
-	// kernel "not in group with write bit" rejection.
-	// Letting the re-exec'd child create the file as
-	// frr:frr 0664 sidesteps the ownership mismatch.
+	// exists. validateExecArgs confined logPath under
+	// /run/frr/<pathspace>/, so this mkdir is bounded to
+	// the launcher's own state tree. The re-exec'd child
+	// (running as uid=frr after its privilege drop)
+	// creates the log file itself with O_CREATE and owns
+	// it as frr:frr. Pre-creating the file here as
+	// root:duckos was the cause of an EACCES loop: uid=frr
+	// is not in the duckos supplementary group, so an
+	// O_WRONLY open of a root:duckos 0664 file as uid=frr
+	// hits the kernel "not in group with write bit"
+	// rejection. Letting the re-exec'd child create the
+	// file as frr:frr 0664 sidesteps the ownership mismatch.
+	//
+	// The DIRECTORY itself must be frr-owned too: os.MkdirAll
+	// here runs as root, leaving /run/frr/<pathspace>
+	// root:root — the dropped child could then open neither
+	// the log NOR the pidfile inside it, and every EXEC died
+	// on the 5s pidfile timeout (live witness on both VMs:
+	// "open log /run/frr/duckos/zebra.log: permission denied"
+	// from the child's drop stage, surfaced only through a
+	// manual run because the daemon ignored the drop-result
+	// pipe). Chown the pathspace dir to the frr identity so
+	// the child's O_CREATE files land writable.
 	if logPath != "" {
-		if err := os.MkdirAll(filepath.Dir(logPath), 0o775); err != nil {
-			return 0, fmt.Errorf("mkdir %s: %w", filepath.Dir(logPath), err)
+		dir := filepath.Dir(logPath)
+		if err := os.MkdirAll(dir, 0o775); err != nil {
+			return 0, "", fmt.Errorf("mkdir %s: %w", dir, err)
+		}
+		if chErr := os.Chown(dir, frrUid, frrGid); chErr != nil {
+			return 0, "", fmt.Errorf("chown %s to frr: %w", dir, chErr)
 		}
 	}
 	// Pidfile: the re-exec'd child (uid=frr) creates
@@ -567,7 +755,6 @@ func execFRR(args []string, frrUid, frrGid int) (int, error) {
 	// pre-stage the pidfile here because that would
 	// leave it root:duckos 0644 and FRR (uid=frr) would
 	// fail to write its PID into it.
-	_ = pidFile
 
 	// The fork happens BEFORE the privilege drop, so
 	// the parent remains uid=0 with full caps — it
@@ -575,10 +762,12 @@ func execFRR(args []string, frrUid, frrGid int) (int, error) {
 	// to the agent. The child performs the drop and
 	// execs FRR.
 	type forkResult struct {
-		pid int
-		err error
+		pid     int
+		err     error
+		dropMsg string
 	}
 	resCh := make(chan forkResult, 1)
+	var dropMsg string
 
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -611,16 +800,14 @@ func execFRR(args []string, frrUid, frrGid int) (int, error) {
 		// We do the re-exec.
 		selfPath, err := os.Executable()
 		if err != nil {
-			resCh <- forkResult{0, err}
+			resCh <- forkResult{0, err, ""}
 			return
 		}
 		r, w, err := os.Pipe()
 		if err != nil {
-			resCh <- forkResult{0, err}
+			resCh <- forkResult{0, err, ""}
 			return
 		}
-		fd0 := r.Fd()
-
 		argv := []string{selfPath,
 			"--exec-binary", binary,
 			"--exec-pathspace", pathspace,
@@ -634,38 +821,49 @@ func execFRR(args []string, frrUid, frrGid int) (int, error) {
 		argv = append(argv, passthrough...)
 
 		envv := []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin"}
-		// Pass nil for stderr so the re-exec'd child's
-		// os.Stderr writes (die(), log lines from the
-		// re-exec'd launcher's drop time) land in the
-		// daemon's stderr (journal) instead of the FRR
-		// log file that gets cleaned up by the runtime on
-		// failure. w is the pipe write-end used by the
-		// re-exec'd child to ack its drop result; the
-		// daemon ignores it for now.
-		pid, err := forkExecWithFds(selfPath, argv, envv, w, nil)
+		// The pipe's WRITE end is the child's STDERR: die() writes
+		// os.Stderr, so the drop-stage failure ("ERR ...") reaches the
+		// daemon's bounded read and lands verbatim in the EXEC error.
+		// The old wiring passed the write end as STDIN and nil stderr —
+		// nothing in the child ever wrote the pipe, so every drop
+		// failure was invisible (three real defects hid behind the 5s
+		// pidfile timeout until a manual re-exec surfaced them).
+		pid, err := forkExecWithFds(selfPath, argv, envv, nil, w)
 		_ = w.Close()
 		if err != nil {
-			resCh <- forkResult{0, err}
+			resCh <- forkResult{0, err, ""}
 			return
 		}
-		// Read the drop-result from child. The
-		// child writes one line before it exec's
-		// FRR; if the drop fails, the line is
-		// "ERR <msg>\n", otherwise it's "OK\n".
-		_ = fd0
-		// The pipe is non-blocking by default;
-		// the child writes before exec'ing FRR.
-		// We don't strictly need to read this in
-		// the daemon — we just need the PID —
-		// but reading avoids leaking fds.
-		// Skipping the read keeps the parent
-		// fast.
-		resCh <- forkResult{pid, nil}
+		// Read the drop-result from child. The child writes one line
+		// before it exec's FRR: "OK\n" or "ERR <msg>\n". The old code
+		// ignored this pipe — three consecutive real defects (prctl via
+		// the option number, the root-owned runtime dir, the emptied
+		// supplementary groups) hid behind the generic 5s pidfile
+		// timeout because the child's verbatim die() was discarded.
+		// Bounded read: the child acks before exec; a silent child is
+		// reported by the pidfile timeout carrying whatever arrived.
+		readDone := make(chan string, 1)
+		go func(pipeR *os.File) {
+			buf := make([]byte, 512)
+			n, _ := pipeR.Read(buf)
+			if n > 0 {
+				readDone <- string(buf[:n])
+			} else {
+				readDone <- ""
+			}
+		}(r)
+		select {
+		case msg := <-readDone:
+			dropMsg = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(msg), "OK"))
+			dropMsg = strings.TrimSpace(strings.TrimPrefix(dropMsg, "ERR"))
+		case <-time.After(1500 * time.Millisecond):
+		}
+		resCh <- forkResult{pid, nil, dropMsg}
 	}()
 	wg.Wait()
 	close(resCh)
 	res := <-resCh
-	return res.pid, res.err
+	return res.pid, res.dropMsg, res.err
 }
 
 // runOneShot is the legacy single-shot mode. It is
@@ -844,7 +1042,13 @@ func dropAndExecFRR(binary, pathspace, conf, logPath, pidFile string, passthroug
 func dropPrivilegesAndCap(uid, gid int, pathspace string) error {
 	// PR_SET_KEEPCAPS preserves P/E across the uid
 	// transition from 0 to a non-zero uid.
-	if _, _, errno := unix.Syscall(unix.PR_SET_KEEPCAPS, 1, 0, 0); errno != 0 {
+	// unix.Syscall's first argument is the SYSCALL NUMBER, not the
+	// prctl option: unix.PR_SET_KEEPCAPS (8) is the lseek syscall
+	// number on amd64 — the old call performed lseek and failed with
+	// ESPIPE ("illegal seek"), which killed every FRR drop at boot
+	// (live witness: "PR_SET_KEEPCAPS: illegal seek" on duck-lab-b,
+	// the frr service never enabled). Route prctl through SYS_PRCTL.
+	if _, _, errno := unix.Syscall(unix.SYS_PRCTL, unix.PR_SET_KEEPCAPS, 1, 0); errno != 0 {
 		return fmt.Errorf("PR_SET_KEEPCAPS: %v", errno)
 	}
 
@@ -860,7 +1064,38 @@ func dropPrivilegesAndCap(uid, gid int, pathspace string) error {
 		return fmt.Errorf("dropCapsFromBounding: %w", err)
 	}
 
-	if err := unix.Setgroups([]int{}); err != nil {
+	// setgroups must carry the frr identity's REAL groups, not be
+	// emptied: /run/frr is root:frrvty 0750, and wiping the
+	// supplementary groups strips the frr user's frrvty membership —
+	// the dropped child then loses path traversal into /run/frr and
+	// can open neither its log nor its pidfile (live witness: every
+	// EXEC died on the 5s pidfile timeout with the runtime dir
+	// correctly frr-owned; "setgroups([])" was the invisible third
+	// layer under the prctl and dir-ownership bugs).
+	groups, gErr := frrSupplementaryGroups(gid)
+	if gErr != nil {
+		return fmt.Errorf("frr supplementary groups: %w", gErr)
+	}
+	// Merge the LAUNCHER's own groups (os.Getgroups before the drop):
+	// /run/frr itself is root:duckos 0750 — the launcher's Group= in the
+	// unit — and the frr user's /etc/group memberships do not include
+	// it. Without the launcher's group the child loses traversal into
+	// /run/frr regardless of the dir ownership inside (live witness:
+	// the dir frr-owned 0775 and still "open log ... permission
+	// denied").
+	if orig, gErr := os.Getgroups(); gErr == nil {
+		seen := map[int]bool{}
+		for _, g := range groups {
+			seen[g] = true
+		}
+		for _, g := range orig {
+			if !seen[g] {
+				seen[g] = true
+				groups = append(groups, g)
+			}
+		}
+	}
+	if err := unix.Setgroups(groups); err != nil {
 		return fmt.Errorf("setgroups: %w", err)
 	}
 	if err := unix.Setresgid(gid, gid, gid); err != nil {
@@ -960,7 +1195,9 @@ func dropCapsFromBounding(names []string) error {
 		if !ok {
 			return fmt.Errorf("unknown capability %q", n)
 		}
-		if _, _, errno := unix.Syscall(unix.PR_CAPBSET_DROP, uintptr(v), 0, 0); errno != 0 {
+		// Same syscall-number contract as PR_SET_KEEPCAPS above:
+		// SYS_PRCTL carries the prctl option in arg1.
+		if _, _, errno := unix.Syscall(unix.SYS_PRCTL, unix.PR_CAPBSET_DROP, uintptr(v), 0); errno != 0 {
 			return fmt.Errorf("PR_CAPBSET_DROP %s: %v", n, errno)
 		}
 	}
@@ -1133,4 +1370,46 @@ func capByName(name string) (int, bool) {
 	}
 	v, ok := m[name]
 	return v, ok
+}
+
+// frrSupplementaryGroups collects the group set the dropped FRR child
+// must carry: the primary gid plus every group in /etc/group the frr
+// user belongs to (e.g. frrvty, which gates /run/frr's 0750 traversal).
+// Emptied supplementary groups were the third invisible layer of the
+// boot EXEC failure chain (see the setgroups call site).
+func frrSupplementaryGroups(primaryGid int) ([]int, error) {
+	data, err := os.ReadFile("/etc/group")
+	if err != nil {
+		return []int{primaryGid}, nil // fail open to the primary gid only
+	}
+	seen := map[int]bool{primaryGid: true}
+	out := []int{primaryGid}
+	for _, line := range strings.Split(string(data), "\n") {
+		parts := strings.Split(line, ":")
+		if len(parts) < 4 {
+			continue
+		}
+		gidStr := strings.TrimSpace(parts[2])
+		gid := 0
+		for _, c := range gidStr {
+			if c < '0' || c > '9' {
+				gid = -1
+				break
+			}
+			gid = gid*10 + int(c-'0')
+		}
+		if gid < 0 {
+			continue
+		}
+		for _, m := range strings.Split(parts[3], ",") {
+			if strings.TrimSpace(m) == frrRunUser {
+				if !seen[gid] {
+					seen[gid] = true
+					out = append(out, gid)
+				}
+				break
+			}
+		}
+	}
+	return out, nil
 }

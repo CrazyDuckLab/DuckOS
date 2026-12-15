@@ -10,8 +10,22 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CrazyDuckLab/DuckOS/internal/identity"
 	"github.com/CrazyDuckLab/DuckOS/internal/qos"
 )
+
+// qosTestAccess grants the QoS surface exactly the two permissions the
+// contract requires: Observe for reads, ConfigureNetwork for mutations.
+// Any bearer token is accepted so the tests exercise the permission
+// matrix, not token cryptography.
+type qosTestAccess struct{}
+
+func (qosTestAccess) Authorize(_ string, p identity.Permission) (identity.User, error) {
+	if p == identity.Observe || p == identity.ConfigureNetwork {
+		return identity.User{Username: "operator", Role: identity.Owner}, nil
+	}
+	return identity.User{}, errors.New("forbidden")
+}
 
 // fakeSink records the calls the host made. The
 // sink is optional; the test does not need to wire
@@ -102,6 +116,9 @@ func doQoS(t *testing.T, h http.Handler, method, path string, body []byte) *http
 	} else {
 		r = httptest.NewRequest(method, path, nil)
 	}
+	// The forwarded operator identity rides every QoS IPC call, exactly
+	// as the Engine forwards it in production.
+	r.Header.Set("Authorization", "Bearer forwarded-qos-token")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	return w
@@ -279,6 +296,7 @@ func TestServeQoSEndpointWithHost(t *testing.T) {
 	}
 	srv := NewHandler(nil)
 	srv.EnableQoS(h)
+	srv.EnableQoSAccess(qosTestAccess{})
 	rr := doQoS(t, srv, "GET", QoSPath, nil)
 	if rr.Code != 200 {
 		t.Fatalf("expected 200, got %d (%s)", rr.Code, rr.Body.String())
@@ -318,6 +336,7 @@ func TestServeQoSApplyEndpoint(t *testing.T) {
 	h, _ := NewQoSHost(factory)
 	srv := NewHandler(nil)
 	srv.EnableQoS(h)
+	srv.EnableQoSAccess(qosTestAccess{})
 	p := hostPlan(t)
 	raw, _ := qos.PlanJSON(p)
 	rr := doQoS(t, srv, "POST", QoSApplyPath, raw)
@@ -334,6 +353,7 @@ func TestServeQoSApplyInvalidBody(t *testing.T) {
 	h, _ := NewQoSHost(factory)
 	srv := NewHandler(nil)
 	srv.EnableQoS(h)
+	srv.EnableQoSAccess(qosTestAccess{})
 	rr := doQoS(t, srv, "POST", QoSApplyPath, []byte(`{"schemaVersion":"0"}`))
 	if rr.Code != 400 {
 		t.Fatalf("expected 400, got %d", rr.Code)
@@ -347,6 +367,7 @@ func TestServeQoSApplyOversized(t *testing.T) {
 	h, _ := NewQoSHost(factory)
 	srv := NewHandler(nil)
 	srv.EnableQoS(h)
+	srv.EnableQoSAccess(qosTestAccess{})
 	body := make([]byte, QoSMaxBytes+2)
 	for i := range body {
 		body[i] = 'a'
@@ -365,6 +386,7 @@ func TestServeQoSRollbackEndpoint(t *testing.T) {
 	h, _ := NewQoSHost(factory)
 	srv := NewHandler(nil)
 	srv.EnableQoS(h)
+	srv.EnableQoSAccess(qosTestAccess{})
 	p := hostPlan(t)
 	raw, _ := qos.PlanJSON(p)
 	if rr := doQoS(t, srv, "POST", QoSApplyPath, raw); rr.Code != 200 {
@@ -384,6 +406,7 @@ func TestServeQoSRollbackEndpointNoPlan(t *testing.T) {
 	h, _ := NewQoSHost(factory)
 	srv := NewHandler(nil)
 	srv.EnableQoS(h)
+	srv.EnableQoSAccess(qosTestAccess{})
 	rr := doQoS(t, srv, "POST", QoSRollbackPath, nil)
 	if rr.Code != 503 {
 		t.Fatalf("expected 503, got %d (%s)", rr.Code, rr.Body.String())
@@ -391,4 +414,68 @@ func TestServeQoSRollbackEndpointNoPlan(t *testing.T) {
 	if !strings.Contains(rr.Body.String(), "qos_rollback_failed") {
 		t.Fatalf("expected structured error, got %q", rr.Body.String())
 	}
+}
+
+// TestQoSSurfaceReauthorization pins the agent-boundary half of the QoS
+// identity chain: without a wired authorizer the whole surface is
+// fail-closed, an anonymous caller is refused, a read-only identity
+// cannot apply, and a granted identity reaches the mutator exactly like
+// the upgrade contract (CA-004).
+func TestQoSSurfaceReauthorization(t *testing.T) {
+	factory := fakeControllerFactory(t, false, false)
+	raw, _ := qos.PlanJSON(hostPlan(t))
+
+	post := func(srv *Handler, auth string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, QoSApplyPath, bytes.NewReader(raw))
+		if auth != "" {
+			r.Header.Set("Authorization", "Bearer "+auth)
+		}
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, r)
+		return w
+	}
+
+	t.Run("unwired authorizer keeps the surface fail-closed", func(t *testing.T) {
+		srv := NewHandler(nil)
+		srv.EnableQoS(mustQoSHost(t, factory))
+		if got := post(srv, "forwarded-qos-token").Code; got != http.StatusServiceUnavailable {
+			t.Fatalf("status %d want 503", got)
+		}
+	})
+
+	t.Run("missing identity is refused", func(t *testing.T) {
+		srv := NewHandler(nil)
+		srv.EnableQoS(mustQoSHost(t, factory))
+		srv.EnableQoSAccess(qosTestAccess{})
+		if got := post(srv, "").Code; got != http.StatusUnauthorized {
+			t.Fatalf("status %d want 401", got)
+		}
+	})
+
+	t.Run("observe-only grant cannot apply", func(t *testing.T) {
+		srv := NewHandler(nil)
+		srv.EnableQoS(mustQoSHost(t, factory))
+		srv.EnableQoSAccess(upgradeTestAccess{grant: identity.Observe})
+		if got := post(srv, "forwarded-qos-token").Code; got != http.StatusForbidden {
+			t.Fatalf("status %d want 403", got)
+		}
+	})
+
+	t.Run("configure grant reaches the mutator", func(t *testing.T) {
+		srv := NewHandler(nil)
+		srv.EnableQoS(mustQoSHost(t, factory))
+		srv.EnableQoSAccess(upgradeTestAccess{grant: identity.ConfigureNetwork})
+		if got := post(srv, "forwarded-qos-token").Code; got != http.StatusOK {
+			t.Fatalf("status %d want 200", got)
+		}
+	})
+}
+
+func mustQoSHost(t *testing.T, factory QoSControllerFactory) *QoSHost {
+	t.Helper()
+	h, err := NewQoSHost(factory)
+	if err != nil {
+		t.Fatalf("new host: %v", err)
+	}
+	return h
 }

@@ -7,8 +7,7 @@ npm --prefix web run build
 COMMIT=$(git rev-parse HEAD)
 DIRTY=false
 [[ -z $(git status --porcelain --untracked-files=normal) ]] || DIRTY=true
-VERSION="1.0.0-dev.${COMMIT:0:12}"
-[[ "$DIRTY" == false ]] || VERSION="$VERSION.dirty"
+VERSION=$(bash "$(dirname -- "$0")/version.sh" "$COMMIT" "$DIRTY")
 SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)
 export SOURCE_DATE_EPOCH
 mkdir -p dist
@@ -18,7 +17,7 @@ for ARCH in "${TARGETS[@]}"; do
   mkdir -p "$TASK_BUILD/bin" "$TASK_BUILD/web" "$TASK_BUILD/systemd"
   GOARCH=$ARCH
   [[ "$ARCH" != armv7 ]] || GOARCH=arm
-  for PROGRAM in duck-api duck-agent duck-updater duck-restore duck-frr-launcher duck-wg-launcher; do
+  for PROGRAM in duck duck-api duck-agent duck-updater duck-restore duck-frr-launcher duck-wg-launcher duck-nft-launcher duck-route-launcher duck-tc-launcher duck-link-launcher; do
     CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" GOARM=7 go build -trimpath -buildvcs=false \
       -ldflags "-s -w -buildid= -X github.com/CrazyDuckLab/DuckOS/pkg/buildinfo.Version=$VERSION -X github.com/CrazyDuckLab/DuckOS/pkg/buildinfo.Commit=$COMMIT" \
       -o "$TASK_BUILD/bin/$PROGRAM" "./cmd/$PROGRAM"
@@ -29,6 +28,7 @@ for ARCH in "${TARGETS[@]}"; do
   find "$TASK_BUILD/web" -name '.DS_Store' -delete -o -name '._*' -delete
   cp packaging/systemd/*.service "$TASK_BUILD/systemd/"
   cp scripts/install.sh "$TASK_BUILD/install.sh"
+  cp LICENSE COPYRIGHT.md "$TASK_BUILD/"
   # Strip macOS Finder / AppleDouble metadata from the systemd unit files
   # so a later tar on Darwin does not carry ._* sidecar files that the
   # installer's manifest check would treat as unlisted artifact entries.
@@ -39,7 +39,21 @@ for ARCH in "${TARGETS[@]}"; do
   # verified.
   bash "$ROOT/scripts/stage_xray.sh" "$TASK_BUILD"
   printf '%s\n' "$VERSION" > "$TASK_BUILD/VERSION"
-  node scripts/manifest.mjs "$TASK_BUILD" "$VERSION" "$COMMIT" "$DIRTY" "$ARCH" "$SOURCE_DATE_EPOCH"
+  GO_LIVE=$(go env GOVERSION)
+  node scripts/manifest.mjs "$TASK_BUILD" "$VERSION" "$COMMIT" "$DIRTY" "$ARCH" "$SOURCE_DATE_EPOCH" "$GO_LIVE"
+  # CA-003: the integrity manifest is part of the build contract. The
+  # producer verifies the complete payload against SHA256SUMS before
+  # the artifact is published to dist — a mismatching build never
+  # ships, and the installer's fail-closed verifier always has a
+  # manifest worth checking.
+  (
+    cd "$TASK_BUILD" &&
+      if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum -c --quiet SHA256SUMS
+      else
+        shasum -a 256 -c SHA256SUMS >/dev/null
+      fi
+  ) || { printf '%s\n' 'SHA256SUMS verification failed; refusing to publish the artifact.' >&2; exit 1; }
   # Replace only this repository-generated artifact, preserving prior output for review.
   DEST="$ROOT/dist/duckos-linux-$ARCH"
   if [[ -e "$DEST" ]]; then

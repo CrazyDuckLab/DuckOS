@@ -22,6 +22,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CrazyDuckLab/DuckOS/internal/ximport"
+	"github.com/CrazyDuckLab/DuckOS/internal/xnode"
+	"github.com/CrazyDuckLab/DuckOS/internal/xray"
 	"github.com/CrazyDuckLab/DuckOS/pkg/brand"
 	"github.com/CrazyDuckLab/DuckOS/pkg/buildinfo"
 )
@@ -41,6 +44,7 @@ Subcommands (each is a separate concern, all share the loopback API):
   owner reset             offline root-only Owner recovery (stop duck-api first)
   qos status              print the QoS topology, last apply and last error
   qos apply <file>        submit a QoS plan (JSON) for tc apply
+  qos confirm             commit the awaiting plan inside its window
   qos rollback            roll back the active QoS plan
   ups status              print the UPS topology, health and last probe
   ups probe               run an on-demand probe of every UPS device
@@ -55,6 +59,28 @@ Subcommands (each is a separate concern, all share the loopback API):
   diagjobs                print the contextual diagnostic job list
   upgrade                 print the upgrade activation status
   backup                  print the backup catalog / restore plan
+  recovery                headless disaster recovery (export|import|run|vault-export)
+  upnp state              print the port-mapping runtime, listeners and rejection journal
+  upnp enable             enable port mapping on a trusted network (--network --iface --protocols --ttl)
+  upnp disable            disable port mapping on a network (--network)
+  upnp revoke             revoke one dynamic mapping (--id)
+  dhcp leases             print the DHCP server's lease table (read-only)
+  firewall rules          print the typed firewall rule configuration
+  firewall observed       print the observed inet duckos_fw table snapshot
+  firewall add/update     stage and apply a rule (--file rule.json)
+  firewall delete         delete a rule (--id)
+  firewall enable/disable toggle a rule (--id)
+  firewall status         print the journaled ruleset and transaction state
+  firewall confirm        confirm the pending rule transaction (--tx)
+  firewall rollback       roll back the pending rule transaction (--tx)
+  wan status              print the observed kernel state of every link
+  wan providers           print the staged WAN provider configuration
+  wan stage               validate and stage a WAN provider (--file provider.json)
+  wan remove              remove a staged WAN provider (--id)
+  wan apply               apply a staged WAN provider via Safe Apply (--id)
+  wan diagnose            print dialer unit state and ppp device observation (--id)
+  wan confirm/rollback    confirm or roll back a WAN apply transaction (--tx)
+  wan stage --password-stdin  read the PPPoE/L2TP password from stdin (never argv)
 
 Use --help on any subcommand for arguments.
 `
@@ -118,6 +144,14 @@ func dispatch(args []string) error {
 		return wireguardCmd(rest)
 	case "xray":
 		return xrayCmd(rest)
+	case "upnp":
+		return upnpCmd(rest)
+	case "dhcp":
+		return dhcpCmd(rest)
+	case "firewall":
+		return firewallCmd(rest)
+	case "wan":
+		return wanCmd(rest)
 	case "config":
 		return configCmd(rest)
 	case "provenance":
@@ -128,6 +162,8 @@ func dispatch(args []string) error {
 		return diagjobCmd(rest)
 	case "upgrade":
 		return upgradeCmd(rest)
+	case "recovery":
+		return recoveryCmd(rest)
 	case "backup":
 		return backupCmd(rest)
 	default:
@@ -1083,9 +1119,319 @@ func xrayCmd(args []string) error {
 	switch op {
 	case "servers", "users", "profiles", "subscriptions":
 		return xrayCRUD(op, rest)
+	case "reality":
+		return xrayRealityKeygen(rest)
+	case "import-3xui":
+		return xrayImportThreeUI(rest)
+	case "import-uri":
+		return xrayImportURI(rest)
+	case "parse-uri":
+		return xrayParseURI(rest)
+	case "policy":
+		return xrayPolicyCompile(rest)
+	case "backup":
+		return xrayBackupExport(rest)
+	case "restore-preview":
+		return xrayRestorePreview(rest)
+	case "stats":
+		return xrayCenterRead(rest, "center/stats")
+	case "diagnose":
+		fs := flag.NewFlagSet("xray diagnose", flag.ContinueOnError)
+		cf := addCommonFlags(fs)
+		subject := fs.String("subject", "", "Server or user id (empty = fleet overview)")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		return authedRead(cf, "/api/v1/xray/center/diagnostics?subject="+url.QueryEscape(*subject), "xray diagnose")
+	case "events":
+		return xrayCenterRead(rest, "center/events?limit=100")
+	case "storage":
+		op := "status"
+		if len(rest) > 0 {
+			op = rest[0]
+		}
+		if op == "reconcile" {
+			fs := flag.NewFlagSet("xray storage reconcile", flag.ContinueOnError)
+			cf := addCommonFlags(fs)
+			if err := fs.Parse(rest[1:]); err != nil {
+				return err
+			}
+			return authedCall(cf, http.MethodPost, "/api/v1/xray/center/storage/reconcile", nil, "xray storage reconcile")
+		}
+		return xrayCenterRead(nil, "center/storage")
+	case "nodes":
+		return xrayNodesCmd(rest)
+	case "groups":
+		return xrayGroupsCmd(rest)
 	default:
 		return fmt.Errorf("xray: unknown operation %q", op)
 	}
+}
+
+// xrayPolicyCompile validates a policy set and prints the compiled
+// routing rules. Compilation is local; apply still goes through the
+// agent's safe-apply path.
+func xrayPolicyCompile(args []string) error {
+	fs := flag.NewFlagSet("xray policy compile", flag.ContinueOnError)
+	file := fs.String("file", "", "Path to a policy-set JSON document (array of policies)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *file == "" {
+		return errors.New("xray policy compile: --file is required")
+	}
+	data, err := os.ReadFile(*file)
+	if err != nil {
+		return fmt.Errorf("read policies: %w", err)
+	}
+	var policies []xray.Policy
+	if err := json.Unmarshal(data, &policies); err != nil {
+		return fmt.Errorf("decode policies: %w", err)
+	}
+	rules, err := xray.Compile(policies)
+	if err != nil {
+		return err
+	}
+	for _, c := range xray.DetectConflicts(policies) {
+		fmt.Fprintf(os.Stderr, "warning: %s vs %s: %s\n", c.A, c.B, c.Reason)
+	}
+	out, err := json.MarshalIndent(rules, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(out))
+	return nil
+}
+
+// xrayBackupExport builds a backup document from a catalog export
+// file. Secrets are excluded unless --include-secrets is passed
+// (the operator then owns the file's protection).
+func xrayBackupExport(args []string) error {
+	fs := flag.NewFlagSet("xray backup export", flag.ContinueOnError)
+	file := fs.String("file", "", "Path to a catalog export JSON document (with servers/users/profiles/subscriptions keys)")
+	includeSecrets := fs.Bool("include-secrets", false, "Include inline credentials (the operator owns file protection)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *file == "" {
+		return errors.New("xray backup export: --file is required")
+	}
+	data, err := os.ReadFile(*file)
+	if err != nil {
+		return fmt.Errorf("read catalog export: %w", err)
+	}
+	var src struct {
+		Servers       []xray.Server       `json:"servers"`
+		Users         []xray.User         `json:"users"`
+		Profiles      []xray.Profile      `json:"profiles"`
+		Subscriptions []xray.Subscription `json:"subscriptions"`
+	}
+	if err := json.Unmarshal(data, &src); err != nil {
+		return fmt.Errorf("decode catalog export: %w", err)
+	}
+	backup, err := xray.Export(src.Servers, src.Users, src.Profiles, src.Subscriptions,
+		xray.ExportOptions{IncludeSecrets: *includeSecrets, Producer: "duck-cli"})
+	if err != nil {
+		return err
+	}
+	out, err := json.MarshalIndent(backup, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(out))
+	return nil
+}
+
+// xrayRestorePreview validates a backup document and prints the
+// restore classification without touching the agent.
+func xrayRestorePreview(args []string) error {
+	fs := flag.NewFlagSet("xray restore-preview", flag.ContinueOnError)
+	file := fs.String("file", "", "Path to a backup JSON document")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *file == "" {
+		return errors.New("xray restore-preview: --file is required")
+	}
+	data, err := os.ReadFile(*file)
+	if err != nil {
+		return fmt.Errorf("read backup: %w", err)
+	}
+	var backup xray.Backup
+	if err := json.Unmarshal(data, &backup); err != nil {
+		return fmt.Errorf("decode backup: %w", err)
+	}
+	if err := xray.ValidateBackup(backup); err != nil {
+		return err
+	}
+	preview, err := xray.RestorePreview(backup, func() ([]xray.Server, []xray.User, []xray.Profile, []xray.Subscription) {
+		return nil, nil, nil, nil
+	})
+	if err != nil {
+		return err
+	}
+	out, err := json.MarshalIndent(map[string]any{
+		"preview": preview,
+		"note":    "preview against empty live set; run against the live catalog for conflict classification",
+	}, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(out))
+	return nil
+}
+
+// xrayRealityKeygen generates REALITY key material offline. The
+// private key is printed exactly once and must be stored into the
+// vault (purpose reality-private) immediately; it is never written
+// to a file by the CLI.
+func xrayRealityKeygen(args []string) error {
+	fs := flag.NewFlagSet("xray reality keygen", flag.ContinueOnError)
+	pairs := fs.Int("pairs", 1, "Number of keypairs to generate (1..8)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *pairs < 1 || *pairs > 8 {
+		return errors.New("xray reality keygen: --pairs must be 1..8")
+	}
+	type keypair struct {
+		PublicKey  string `json:"publicKey"`
+		PrivateKey string `json:"privateKey"`
+		ShortID    string `json:"shortId"`
+	}
+	out := make([]keypair, 0, *pairs)
+	for i := 0; i < *pairs; i++ {
+		kp, err := xray.GenerateRealityKeypair()
+		if err != nil {
+			return err
+		}
+		sid, err := xray.GenerateShortID()
+		if err != nil {
+			return err
+		}
+		out = append(out, keypair{PublicKey: kp.PublicKey, PrivateKey: kp.PrivateKey, ShortID: sid})
+	}
+	data, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(data))
+	fmt.Fprintln(os.Stderr, "store each privateKey into the vault (purpose reality-private) before use")
+	return nil
+}
+
+// xrayImportThreeUI previews a 3x-ui export as DuckOS drafts. The
+// command is strictly read-only: nothing is committed to the agent.
+func xrayImportThreeUI(args []string) error {
+	fs := flag.NewFlagSet("xray import-3xui", flag.ContinueOnError)
+	file := fs.String("file", "", "Path to a 3x-ui export JSON document")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *file == "" {
+		return errors.New("xray import-3xui: --file is required")
+	}
+	data, err := os.ReadFile(*file)
+	if err != nil {
+		return fmt.Errorf("read export: %w", err)
+	}
+	preview, err := ximport.ParseThreeUIExport(data)
+	if err != nil {
+		return err
+	}
+	out := map[string]any{
+		"servers":     preview.Servers,
+		"users":       preview.Users,
+		"warnings":    preview.Warnings,
+		"unsupported": preview.Unsupported,
+		"note":        "preview only: assign ids and vault bindings at commit time",
+	}
+	data, err = json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(data))
+	return nil
+}
+
+// xrayParseURI validates connection URIs offline.
+func xrayParseURI(args []string) error {
+	fs := flag.NewFlagSet("xray parse-uri", flag.ContinueOnError)
+	file := fs.String("file", "", "Path to a text file with one URI per line (or omit for stdin)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	var data []byte
+	var err error
+	if *file == "" {
+		data, err = io.ReadAll(os.Stdin)
+	} else {
+		data, err = os.ReadFile(*file)
+	}
+	if err != nil {
+		return err
+	}
+	accepted, skipped := 0, 0
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		parsed, err := xray.ParseConnectionURI(line)
+		if err != nil {
+			skipped++
+			fmt.Fprintf(os.Stderr, "reject: %v\n", err)
+			continue
+		}
+		accepted++
+		out := map[string]any{
+			"protocol": parsed.Protocol, "host": parsed.Host, "port": parsed.Port,
+			"transport": parsed.Transport, "security": parsed.Security,
+			"unknownQuery": parsed.UnknownQuery,
+		}
+		enc, _ := json.Marshal(out)
+		fmt.Println(string(enc))
+	}
+	fmt.Fprintf(os.Stderr, "%d accepted, %d rejected\n", accepted, skipped)
+	return nil
+}
+
+// xrayImportURI fetches or reads a subscription payload and prints
+// the strictly-validated parsed connections. Fetch requires an
+// https:// URL; local files bypass the network path.
+func xrayImportURI(args []string) error {
+	fs := flag.NewFlagSet("xray import-uri", flag.ContinueOnError)
+	file := fs.String("file", "", "Path to a subscription payload file")
+	url := fs.String("url", "", "https:// subscription URL to fetch")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	var conns []xray.ParsedConnectionWithUnknown
+	var skipped []string
+	var err error
+	switch {
+	case *file != "" && *url != "":
+		return errors.New("xray import-uri: --file and --url are mutually exclusive")
+	case *file != "":
+		var data []byte
+		data, err = os.ReadFile(*file)
+		if err == nil {
+			conns, skipped, err = ximport.ParseSubscriptionPayload(string(data))
+		}
+	case *url != "":
+		conns, skipped, err = ximport.FetchSubscription(context.Background(), *url, ximport.DefaultFetchLimits())
+	default:
+		return errors.New("xray import-uri: --file or --url is required")
+	}
+	if err != nil {
+		return err
+	}
+	data, merr := json.MarshalIndent(map[string]any{"connections": conns, "skipped": skipped}, "", "  ")
+	if merr != nil {
+		return merr
+	}
+	fmt.Println(string(data))
+	return nil
 }
 
 func xrayCRUD(kind string, args []string) error {
@@ -1095,6 +1441,31 @@ func xrayCRUD(kind string, args []string) error {
 	op, rest := args[0], args[1:]
 	path := "/api/v1/xray/" + kind
 	switch op {
+	case "list":
+		fs := flag.NewFlagSet("xray "+kind+" list", flag.ContinueOnError)
+		cf := addCommonFlags(fs)
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if kind == "users" {
+			server := fs.Arg(0)
+			if server == "" {
+				return errors.New("xray users list: server id argument is required")
+			}
+			return authedRead(cf, path+"?server="+url.QueryEscape(server), "xray users list")
+		}
+		return authedRead(cf, path, "xray "+kind+" list")
+	case "get":
+		fs := flag.NewFlagSet("xray "+kind+" get", flag.ContinueOnError)
+		cf := addCommonFlags(fs)
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		id := fs.Arg(0)
+		if id == "" {
+			return fmt.Errorf("xray %s get: object id argument is required", kind)
+		}
+		return authedRead(cf, path+"/"+id, "xray "+kind+" get")
 	case "create":
 		fs := flag.NewFlagSet("xray "+kind+" create", flag.ContinueOnError)
 		cf := addCommonFlags(fs)
@@ -1195,6 +1566,8 @@ func qosCmd(args []string) error {
 		return qosStatus(rest)
 	case "apply":
 		return qosApply(rest)
+	case "confirm":
+		return qosConfirm(rest)
 	case "rollback":
 		return qosRollback(rest)
 	default:
@@ -1283,6 +1656,32 @@ func qosApply(args []string) error {
 // qosRollback asks the Agent to roll back the
 // active plan. The Engine surfaces the Agent's
 // outcome; the CLI just formats it.
+// qosConfirm commits the plan that is awaiting confirmation inside its
+// window (F2 Safe Apply semantics). The ApplyOutcome carries the
+// awaitingConfirm flag and the deadline while pending so the operator
+// sees the visible deadline; after confirm it carries the applied
+// summary.
+func qosConfirm(args []string) error {
+	fs := flag.NewFlagSet("qos confirm", flag.ContinueOnError)
+	cf := addCommonFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	state, err := newState(cf)
+	if err != nil {
+		return err
+	}
+	var out map[string]any
+	code, err := state.call(context.Background(), apiCall{method: http.MethodPost, path: "/api/v1/qos/confirm"}, &out)
+	if err != nil {
+		return err
+	}
+	if code != 200 {
+		return fmt.Errorf("qos confirm returned %d: %s", code, errorMessage(out))
+	}
+	return render(cf.output, out)
+}
+
 func qosRollback(args []string) error {
 	fs := flag.NewFlagSet("qos rollback", flag.ContinueOnError)
 	cf := addCommonFlags(fs)
@@ -1731,3 +2130,425 @@ func urlQueryEscape(s string) string {
 
 var _ = strconv.Itoa
 var _ = brand.Mark
+
+// xrayCenterRead is a thin authenticated GET against the center
+// surface.
+func xrayCenterRead(args []string, path string) error {
+	fs := flag.NewFlagSet("xray center read", flag.ContinueOnError)
+	cf := addCommonFlags(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	return authedRead(cf, "/api/v1/xray/"+path, "xray center read")
+}
+
+func xrayNodesCmd(args []string) error {
+	if len(args) == 0 {
+		return errors.New("xray nodes: missing operation (list|enroll-token|local|revoke|suspend|resume|rotate)")
+	}
+	op, rest := args[0], args[1:]
+	switch op {
+	case "list":
+		return xrayCenterRead(rest, "center/nodes")
+	case "redeem":
+		fs := flag.NewFlagSet("xray nodes redeem", flag.ContinueOnError)
+		cf := addCommonFlags(fs)
+		token := fs.String("token", "", "Enrollment token")
+		name := fs.String("name", "", "Node name")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if *token == "" || *name == "" {
+			return errors.New("xray nodes redeem: --token and --name are required")
+		}
+		body, _ := json.Marshal(map[string]any{"token": *token, "name": *name})
+		return authedCall(cf, http.MethodPost, "/api/v1/xray/center/nodes/redeem", body, "xray nodes redeem")
+	case "enroll-token":
+		fs := flag.NewFlagSet("xray nodes enroll-token", flag.ContinueOnError)
+		cf := addCommonFlags(fs)
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		return authedCall(cf, http.MethodPost, "/api/v1/xray/center/nodes/enroll-token", nil, "xray nodes enroll-token")
+	case "local":
+		fs := flag.NewFlagSet("xray nodes local", flag.ContinueOnError)
+		cf := addCommonFlags(fs)
+		name := fs.String("name", "", "Local node name")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if *name == "" {
+			return errors.New("xray nodes local: --name is required")
+		}
+		body, _ := json.Marshal(map[string]string{"name": *name})
+		return authedCall(cf, http.MethodPost, "/api/v1/xray/center/nodes/local", body, "xray nodes local")
+	case "revoke", "suspend", "resume":
+		fs := flag.NewFlagSet("xray nodes "+op, flag.ContinueOnError)
+		cf := addCommonFlags(fs)
+		id := fs.String("id", "", "Node id")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if *id == "" {
+			return errors.New("xray nodes " + op + ": --id is required")
+		}
+		switch op {
+		case "revoke":
+			return authedCall(cf, http.MethodDelete, "/api/v1/xray/center/nodes/"+*id, nil, "xray nodes revoke")
+		default:
+			body, _ := json.Marshal(map[string]string{})
+			return authedCall(cf, http.MethodPost, "/api/v1/xray/center/nodes/"+*id+"/"+op, body, "xray nodes "+op)
+		}
+	case "pull-rotation":
+		// NODE SIDE (B4-01): durable adoption + controller-
+		// authoritative recovery.
+		//   1. Pull the staged credential (auth: current credential).
+		//   2. Persist it as PENDING in the local NodeIdentity store
+		//      (fsync + dir fsync) BEFORE contacting the controller
+		//      for confirmation.
+		//   3. Confirm to the controller; reconcile the outcome
+		//      (CommitNotCommitted / CommitUncertain / success).
+		//   4. Only after the controller commit is proven durable,
+		//      finalize locally: pending → current.
+		// A PENDING state is NEVER finalized locally just because it
+		// exists: recovery (--finalize) re-confirms against the
+		// authoritative controller first and promotes only on a
+		// proven commit. The pending plaintext lives only in the
+		// local 0600 identity store, so recovery never needs the
+		// secret in argv, on stdout or in shell history.
+		fs := flag.NewFlagSet("xray nodes pull-rotation", flag.ContinueOnError)
+		cf := addCommonFlags(fs)
+		id := fs.String("id", "", "Node id")
+		credStdin := fs.Bool("credential-stdin", false, "Read the CURRENT node credential from stdin (protected input; the ONLY supported credential input form)")
+		identityDir := fs.String("identity-dir", "/var/lib/duckos-agent/xray/center/node-self", "Node identity directory (durable; the agent's xray catalog directory + /center/node-self)")
+		finalize := fs.Bool("finalize", false, "Recover an interrupted rotation: re-confirm the pending credential against the controller and finalize locally only on a proven controller commit")
+		finalizeStdin := fs.Bool("finalize-stdin", false, "Recover like --finalize, reading the pending new credential from stdin (protected input; never argv)")
+		// F-04: literal credential flags are REMOVED. The safe
+		// contract is that supported operations NEVER require or
+		// accept a credential value in argv: a program cannot
+		// un-expose its initial OS-level argv (exec-time observation,
+		// process-creation logs) or the shell history line that
+		// invoked it, so rejecting an unsafe invocation retroactively
+		// is impossible — the interface itself must not exist.
+		// Legacy spellings are detected before flag parsing and
+		// rejected with a migration hint; the supplied argument
+		// contents are never echoed back.
+		for _, a := range rest {
+			name := a
+			if eq := strings.Index(a, "="); eq >= 0 {
+				name = a[:eq]
+			}
+			if name == "--credential" || name == "-credential" {
+				return errors.New("pull-rotation: literal credential flags are no longer accepted; pipe the current credential via --credential-stdin (protected input)")
+			}
+		}
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if fs.NArg() > 0 {
+			// The rejected positional input may be secret-like; it is
+			// never echoed back into the error text.
+			return errors.New("pull-rotation: unexpected positional argument: credentials are supplied via --credential-stdin or the local identity store, never as command-line values")
+		}
+		if *id == "" || *identityDir == "" {
+			return errors.New("xray nodes pull-rotation: --id and --identity-dir are required")
+		}
+		identity, err := xnode.OpenNodeIdentity(*identityDir)
+		if err != nil {
+			return fmt.Errorf("pull-rotation: local identity store unavailable: %w", err)
+		}
+		if !identity.Adopted() {
+			return errors.New("pull-rotation: local node identity is not adopted; run enrollment first")
+		}
+		confirmToController := func(credential string) (string, error) {
+			if cf.endpoint != "" {
+				u, perr := url.Parse(cf.endpoint)
+				if perr != nil {
+					return "", fmt.Errorf("pull-rotation: bad endpoint: %w", perr)
+				}
+				if u.Scheme != "https" && !isLoopbackHost(u.Hostname()) && !cf.insecure {
+					return "", errors.New("pull-rotation: plain-HTTP non-loopback endpoint requires --allow-insecure")
+				}
+				return nodeAuthDirectState(cf.endpoint, *id, "confirm", credential)
+			}
+			return nodeAuthCall(cf, "/api/v1/xray/center/node-auth/"+*id+"/confirm", credential)
+		}
+		if identity.HasPending() {
+			if !*finalize && !*finalizeStdin {
+				return errors.New("pull-rotation: an interrupted rotation has a PENDING credential in the local identity store; the plain flow refuses to run over it. Recovery: re-run with --finalize (uses the credential durably stored in the local identity store) — the controller outcome is re-verified and the local transition is finalized only after a proven controller commit")
+			}
+			pending, ok := identity.PendingCredential()
+			if !ok && *finalizeStdin {
+				raw, rerr := io.ReadAll(io.LimitReader(os.Stdin, 4096))
+				if rerr != nil {
+					return fmt.Errorf("pull-rotation: reading the finalize credential from stdin: %w", rerr)
+				}
+				pending = strings.TrimSpace(string(raw))
+			}
+			if pending == "" {
+				return errors.New("pull-rotation: the pending credential plaintext is not in the local identity store; pipe it via --finalize-stdin (or cancel the rotation controller-side and start a new one)")
+			}
+			if !identity.PendingHashMatches(pending) {
+				return errors.New("pull-rotation: the presented credential does not match the durable pending transition")
+			}
+			state, cerr := confirmToController(pending)
+			if cerr != nil {
+				return fmt.Errorf("pull-rotation: recovery could not verify the controller outcome; pending state preserved (fail-closed — local finalization without controller proof would strand the node): %w", cerr)
+			}
+			if state != "CONFIRMED" {
+				return fmt.Errorf("pull-rotation: unexpected controller state %q; pending state preserved", state)
+			}
+			if err := identity.Commit(pending); err != nil {
+				return fmt.Errorf("pull-rotation: local finalization failed (controller already committed; rerun with --finalize): %w", err)
+			}
+			fmt.Println("rotation complete: controller confirmed the pending credential; local identity finalized")
+			return nil
+		}
+		// F-04: the current credential enters ONLY through protected
+		// stdin. Literal credential flags do not exist; a current
+		// secret is never required or accepted in argv for any
+		// supported operation.
+		if !*credStdin {
+			return errors.New("xray nodes pull-rotation: the current node credential must be piped via --credential-stdin (literal credential flags are not accepted)")
+		}
+		raw, rerr := io.ReadAll(io.LimitReader(os.Stdin, 4096))
+		if rerr != nil {
+			return fmt.Errorf("pull-rotation: reading the current credential from stdin: %w", rerr)
+		}
+		currentCred := strings.TrimSpace(string(raw))
+		if currentCred == "" {
+			return errors.New("pull-rotation: empty credential on stdin")
+		}
+		// Guard against rerunning a completed rotation with the old
+		// credential: before any network I/O, the presented
+		// credential must authenticate the local identity.
+		if !identity.Accepts(currentCred) {
+			return errors.New("pull-rotation: the provided credential does not authenticate the local identity; if a rotation already completed, use the new credential or inspect the identity store")
+		}
+		// node-auth routes use the node credential only; the
+		// operator --endpoint/--token-file/--allow-insecure common
+		// flags address the controller for the direct HTTP path.
+		var newCred string
+		if cf.endpoint != "" {
+			u, perr := url.Parse(cf.endpoint)
+			if perr != nil {
+				return fmt.Errorf("pull-rotation: bad endpoint: %w", perr)
+			}
+			if u.Scheme != "https" && !isLoopbackHost(u.Hostname()) && !cf.insecure {
+				return errors.New("pull-rotation: plain-HTTP non-loopback endpoint requires --allow-insecure")
+			}
+			newCred, err = nodeAuthDirect(cf.endpoint, *id, "pull", currentCred)
+			if err != nil {
+				return err
+			}
+		} else {
+			newCred, err = nodeAuthCall(cf, "/api/v1/xray/center/node-auth/"+*id+"/pull", currentCred)
+		}
+		if err != nil {
+			return err
+		}
+		if newCred == "" {
+			return errors.New("pull-rotation: no staged credential returned")
+		}
+		// B4-01 step 5: durable pending BEFORE controller confirm.
+		// The plaintext is kept only in the local identity store;
+		// it is never printed, never placed in argv.
+		if err := identity.BeginTransition(newCred); err != nil {
+			return fmt.Errorf("pull-rotation: pending credential NOT durably committed locally; controller was not asked to confirm: %w", err)
+		}
+		fmt.Println("pending credential durably stored; confirming to controller...")
+		var state string
+		var cerr error
+		state, cerr = confirmToController(newCred)
+		if cerr != nil {
+			// The local pending state survives; recovery with
+			// --finalize re-confirms against the controller (the
+			// tombstone makes the retry idempotent even after a
+			// lost ack) and never assumes a commit that was not
+			// proven.
+			return fmt.Errorf("pull-rotation: controller confirm failed; local pending credential preserved; recover with --finalize: %w", cerr)
+		}
+		if state != "CONFIRMED" {
+			return fmt.Errorf("pull-rotation: unexpected controller state %q; local pending preserved", state)
+		}
+		// Controller commit proven → finalize locally.
+		if err := identity.Commit(newCred); err != nil {
+			// CommitUncertain means the rename landed but directory
+			// durability is unconfirmed: the local side most likely
+			// already runs on the new credential. A NotCommitted
+			// failure keeps the pending transition, which --finalize
+			// recovery can converge against the controller tombstone.
+			if identity.Accepts(newCred) {
+				return fmt.Errorf("pull-rotation: local finalization outcome UNCERTAIN (the local identity already authenticates the new credential; verify before rerunning): %w", err)
+			}
+			return fmt.Errorf("pull-rotation: local finalization failed (controller already committed; rerun with --finalize): %w", err)
+		}
+		fmt.Println("rotation complete: controller and the local node identity now use the new credential")
+		return nil
+	case "rotate":
+		// Full rotation delivery: generate (coordinator), deliver
+		// over the old channel, confirm. The stored credential on
+		// the coordinator rotates only after the node ack.
+		fs := flag.NewFlagSet("xray nodes rotate", flag.ContinueOnError)
+		cf := addCommonFlags(fs)
+		id := fs.String("id", "", "Node id")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		body, _ := json.Marshal(map[string]string{})
+		return authedCall(cf, http.MethodPost, "/api/v1/xray/center/nodes/"+*id+"/rotate", body, "xray nodes rotate")
+	default:
+		return fmt.Errorf("xray nodes: unknown operation %q", op)
+	}
+}
+
+func xrayGroupsCmd(args []string) error {
+	if len(args) == 0 {
+		return errors.New("xray groups: missing operation (list|create|delete|issue-token|rotate-token|revoke-tokens|preview)")
+	}
+	op, rest := args[0], args[1:]
+	switch op {
+	case "list":
+		return xrayCenterRead(rest, "center/groups")
+	case "create":
+		fs := flag.NewFlagSet("xray groups create", flag.ContinueOnError)
+		cf := addCommonFlags(fs)
+		file := fs.String("file", "", "Path to a group JSON document")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if *file == "" {
+			return errors.New("xray groups create: --file is required")
+		}
+		data, err := os.ReadFile(*file)
+		if err != nil {
+			return err
+		}
+		return authedCall(cf, http.MethodPost, "/api/v1/xray/center/groups", data, "xray groups create")
+	case "delete":
+		fs := flag.NewFlagSet("xray groups delete", flag.ContinueOnError)
+		cf := addCommonFlags(fs)
+		id := fs.String("id", "", "Group id")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		return authedCall(cf, http.MethodDelete, "/api/v1/xray/center/groups/"+*id, nil, "xray groups delete")
+	case "issue-token", "rotate-token":
+		fs := flag.NewFlagSet("xray groups "+op, flag.ContinueOnError)
+		cf := addCommonFlags(fs)
+		id := fs.String("id", "", "Group/subscription id")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		action := "tokens"
+		if op == "rotate-token" {
+			action = "tokens/rotate"
+		}
+		body, _ := json.Marshal(map[string]any{"subId": *id})
+		return authedCall(cf, http.MethodPost, "/api/v1/xray/center/"+action, body, "xray groups "+op)
+	case "revoke-tokens":
+		fs := flag.NewFlagSet("xray groups revoke-tokens", flag.ContinueOnError)
+		cf := addCommonFlags(fs)
+		id := fs.String("id", "", "Group/subscription id")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		body, _ := json.Marshal(map[string]any{"subId": *id})
+		return authedCall(cf, http.MethodPost, "/api/v1/xray/center/tokens/revoke", body, "xray groups revoke-tokens")
+	case "preview":
+		fs := flag.NewFlagSet("xray groups preview", flag.ContinueOnError)
+		cf := addCommonFlags(fs)
+		id := fs.String("id", "", "Group id")
+		format := fs.String("format", "clash", "Output format (base64|plain|clash|json)")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		return authedRead(cf, "/api/v1/xray/center/preview/group/"+url.QueryEscape(*id)+"?format="+url.QueryEscape(*format), "xray groups preview")
+	default:
+		return fmt.Errorf("xray groups: unknown operation %q", op)
+	}
+}
+
+// nodeAuthCall performs a node-authenticated center call: the node
+// credential travels in the X-Node-Credential header. It returns the
+// response credential (staged rotation pulls) when present.
+func isLoopbackHost(host string) bool {
+	return host == "127.0.0.1" || host == "::1" || host == "localhost"
+}
+
+// nodeAuthDirect performs a node-auth call against an explicit
+// controller endpoint (X-Node-Credential header; no operator bearer).
+func nodeAuthDirect(endpoint, nodeID, op, credential string) (string, error) {
+	state, _, err := nodeAuthDirectFull(endpoint, nodeID, op, credential)
+	return state, err
+}
+
+func nodeAuthDirectState(endpoint, nodeID, op, credential string) (string, error) {
+	_, state, err := nodeAuthDirectFull(endpoint, nodeID, op, credential)
+	return state, err
+}
+
+func nodeAuthDirectFull(endpoint, nodeID, op, credential string) (string, string, error) {
+	client := &http.Client{
+		Timeout: 30 * time.Second,
+		// Secret containment (independent re-audit finding): node
+		// credentials must NEVER follow redirects. A 307 from a
+		// compromised or misconfigured controller would otherwise
+		// relay X-Node-Credential — including to a foreign origin
+		// over plaintext HTTP. Redirects are disabled outright: the
+		// first non-2xx response surfaces as a plain error, the
+		// credential never leaves the original origin.
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	req, err := http.NewRequest(http.MethodPost,
+		strings.TrimSuffix(endpoint, "/")+"/api/v1/xray/center/node-auth/"+url.PathEscape(nodeID)+"/"+op,
+		nil)
+	if err != nil {
+		return "", "", err
+	}
+	req.Header.Set("X-Node-Credential", credential)
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", "", err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", "", err
+	}
+	if resp.StatusCode/100 != 2 {
+		return "", "", fmt.Errorf("node auth returned %d", resp.StatusCode)
+	}
+	var out struct {
+		Credential string `json:"credential"`
+		State      string `json:"state"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return "", "", err
+	}
+	return out.Credential, out.State, nil
+}
+
+func nodeAuthCall(cf *commonFlags, path, credential string) (string, error) {
+	st, err := newState(cf)
+	if err != nil {
+		return "", err
+	}
+	hdr := http.Header{}
+	hdr.Set("Content-Type", "application/json")
+	hdr.Set("X-Node-Credential", credential)
+	var out map[string]any
+	code, err := st.call(context.Background(), apiCall{method: http.MethodPost, path: path, headers: hdr}, &out)
+	if err != nil {
+		return "", err
+	}
+	if code/100 != 2 {
+		return "", fmt.Errorf("node auth returned %d: %s", code, errorMessage(out))
+	}
+	stateRaw, _ := out["state"].(string)
+	newCredRaw, _ := out["credential"].(string)
+	_ = stateRaw
+	return newCredRaw, nil
+}

@@ -21,6 +21,14 @@ import (
 )
 
 func TestH10ProductionBGPAdvertiseWithdrawRestart(t *testing.T) {
+	requireInitialUserNamespace(t)
+	// Real-root runs dial the INSTALLED system duck-frr-launcher and
+	// start real /usr/lib/frr daemons: this is installed-environment
+	// qualification, not a unit test. It stays opt-in so a bare root
+	// run on an uninstalled host fails nothing.
+	if os.Getenv("DUCKOS_INSTALLED_FRR_QUAL") != "1" {
+		t.Skip("installed-environment test: set DUCKOS_INSTALLED_FRR_QUAL=1 on a host with the duck-frr-launcher service and FRR installed")
+	}
 	if !remediationIsolatedNetwork(t) {
 		return
 	}
@@ -28,7 +36,7 @@ func TestH10ProductionBGPAdvertiseWithdrawRestart(t *testing.T) {
 	stateDir := filepath.Join(dir, "desired")
 	suffix := sha256.Sum256([]byte(dir))
 	ps := fmt.Sprintf("duck-h10-%x", suffix[:6])
-	host, err := enableFRRService("", ps, stateDir)
+	host, err := enableFRRService("", ps, stateDir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +94,7 @@ func TestH10ProductionBGPAdvertiseWithdrawRestart(t *testing.T) {
 	oracle(false)
 	// Fresh production composition re-opens durable desired state. No Set,
 	// no copied Manager pointer, and no repeated API apply after restart.
-	host, err = enableFRRService("", ps, stateDir)
+	host, err = enableFRRService("", ps, stateDir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +104,7 @@ func TestH10ProductionBGPAdvertiseWithdrawRestart(t *testing.T) {
 	apply()
 	oracle(false)
 	host.Close()
-	host, err = enableFRRService("", ps, stateDir)
+	host, err = enableFRRService("", ps, stateDir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,5 +112,20 @@ func TestH10ProductionBGPAdvertiseWithdrawRestart(t *testing.T) {
 	oracle(false)
 	if _, err := os.Stat(filepath.Join(stateDir, "config.json")); err != nil {
 		t.Fatal("durable desired file absent")
+	}
+}
+
+// requireInitialUserNamespace skips when the process sits in a
+// non-identity user namespace (the rootless isolation runner): uid/gid
+// translation — setuid peers, chown to host groups — is not mapped
+// there, so these tests cannot execute. Run them as real root via
+// scripts/check-privileged.sh instead.
+func requireInitialUserNamespace(t *testing.T) {
+	t.Helper()
+	if raw, err := os.ReadFile("/proc/self/uid_map"); err == nil {
+		fields := strings.Fields(string(raw))
+		if len(fields) == 3 && fields[0] == "0" && fields[1] != "0" {
+			t.Skipf("requires the initial user namespace (real uid/gid semantics); use scripts/check-privileged.sh")
+		}
 	}
 }

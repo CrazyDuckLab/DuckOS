@@ -18,6 +18,36 @@ type PolicyRule struct {
 	Table    int    `json:"table"`
 	From     string `json:"from,omitempty"`
 	To       string `json:"to,omitempty"`
+	// FailurePolicy declares what happens when the private table the
+	// rule points at is empty or the tunnel it rides is down:
+	//
+	//   "" / "fail-closed"    — paired unreachable guard (default):
+	//                           clients get an immediate ICMP
+	//                           unreachable and never leak to main.
+	//   "block"               — silent blackhole guard instead of
+	//                           unreachable; nothing leaves the host.
+	//   "fallback-direct"     — no guard: an empty table falls
+	//                           through to the main routing table.
+	//                           The operator declares the leak
+	//                           explicitly; the default never changes
+	//                           silently.
+	FailurePolicy string `json:"failurePolicy,omitempty"`
+}
+
+const (
+	PolicyFailClosed     = "fail-closed"
+	PolicyFallbackDirect = "fallback-direct"
+	PolicyBlockOnFailure = "block"
+)
+
+// validFailurePolicy reports whether the declared failure policy is
+// canonical. Empty means the documented default (fail-closed).
+func validFailurePolicy(v string) bool {
+	switch v {
+	case "", PolicyFailClosed, PolicyFallbackDirect, PolicyBlockOnFailure:
+		return true
+	}
+	return false
 }
 
 func privateRouteTable(table int) bool { return table >= 10000 && table <= 10999 }
@@ -38,6 +68,9 @@ func (c Config) validatePolicy(addID func(string) error) error {
 		}
 		if (rule.Family != "ipv4" && rule.Family != "ipv6") || !privateRouteTable(rule.Table) || rule.Priority < 20000 || rule.Priority > 21998 || rule.Priority%2 != 0 || priorities[rule.Priority] || (rule.From == "" && rule.To == "") {
 			return errors.New("invalid policy identity, selector or reserved priority pair")
+		}
+		if !validFailurePolicy(rule.FailurePolicy) {
+			return errors.New("invalid policy failure mode")
 		}
 		priorities[rule.Priority] = true
 		if !tables[fmt.Sprintf("%d/%t", rule.Table, rule.Family == "ipv4")] {
@@ -93,6 +126,7 @@ type policyInstruction struct {
 	id, family, from, to      string
 	priority, table, suppress int
 	unreachable               bool
+	blackhole                 bool
 }
 
 func (c Config) compilePolicy() []policyInstruction {
@@ -126,8 +160,14 @@ func (c Config) compilePolicy() []policyInstruction {
 	rules := append([]PolicyRule(nil), c.PolicyRules...)
 	sort.Slice(rules, func(i, j int) bool { return rules[i].Priority < rules[j].Priority })
 	for _, rule := range rules {
+		if rule.FailurePolicy == PolicyFallbackDirect {
+			// No guard: an empty table falls through to main. The
+			// operator declared this leak explicitly.
+			program = append(program, policyInstruction{id: rule.ID, family: rule.Family, from: rule.From, to: rule.To, priority: rule.Priority, table: rule.Table, suppress: -1})
+			continue
+		}
 		for offset := 0; offset < 2; offset++ {
-			program = append(program, policyInstruction{id: rule.ID, family: rule.Family, from: rule.From, to: rule.To, priority: rule.Priority + offset, table: rule.Table, suppress: -1, unreachable: offset == 1})
+			program = append(program, policyInstruction{id: rule.ID, family: rule.Family, from: rule.From, to: rule.To, priority: rule.Priority + offset, table: rule.Table, suppress: -1, unreachable: offset == 1, blackhole: rule.FailurePolicy == PolicyBlockOnFailure})
 		}
 	}
 	return program
@@ -149,7 +189,11 @@ func (c Config) renderPolicy(b *strings.Builder) {
 			}
 		}
 		if r.unreachable {
-			b.WriteString("Type=unreachable\n")
+			if r.blackhole {
+				b.WriteString("Type=blackhole\n")
+			} else {
+				b.WriteString("Type=unreachable\n")
+			}
 		} else {
 			fmt.Fprintf(b, "Table=%d\n", r.table)
 			if r.suppress >= 0 {

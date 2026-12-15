@@ -15,7 +15,7 @@
 const { test, expect } = require("@playwright/test");
 const { execSync } = require("node:child_process");
 
-const VM = "duck-dev-01";
+const VM = "duck-lab-a";
 
 function ssh(cmd) {
   return execSync(

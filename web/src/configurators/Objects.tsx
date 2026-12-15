@@ -26,7 +26,8 @@ import {
 import { ConfiguratorShell } from "./ConfiguratorShell";
 import { bindingForKind, type KindBinding } from "./intentBuilders";
 import { useSafeApply } from "../state/safeApply";
-import { v4t } from "../i18n/v4-strings";
+import { useFrrTransaction } from "../state/frrTx";
+import { v4t, uiLabel } from "../i18n/v4-strings";
 import { EmptyState } from "../pages/EmptyState";
 import { PrefsContext } from "../state/store";
 
@@ -232,7 +233,16 @@ export function ObjectsPage({
     issues: col.issues?.length ?? 0,
   };
 
-  const showCreate = (canCreate ?? true) && binding !== undefined;
+  // Create is shown only when the kind has a Safe Apply binding AND
+  // the backend granted configure permission on the objects the caller
+  // can see — an R-lister page with Observe-only grants never shows a
+  // dead affordance.
+  const backendAllowsConfigure =
+    items.length === 0
+      ? true
+      : items.some((v) => v.permissions.configure === true);
+  const showCreate =
+    (canCreate ?? true) && binding !== undefined && backendAllowsConfigure;
   const showEditCol = binding !== undefined;
   const showDeleteCol = binding !== undefined;
 
@@ -368,7 +378,7 @@ export function ObjectsPage({
                     className="v4-status-pill"
                     data-state={availabilityToState(v.availability)}
                   >
-                    {v.availability}
+                    {uiLabel(locale, v.availability)}
                   </span>
                 ),
               },
@@ -377,7 +387,7 @@ export function ObjectsPage({
                 label: v4t(locale, "chrome.actions"),
                 sortable: false,
                 render: (v) => (
-                  <span className="v4-row-actions">
+                  <span className="v4-row-actions" data-object-id={v.ref.id}>
                     {showEditCol && effectiveCanEdit(v) && binding && (
                       <button
                         type="button"
@@ -468,6 +478,7 @@ function ActionModal({
   onClose: () => void;
 }) {
   const safeApply = useSafeApply(client);
+  const frrTx = useFrrTransaction(client);
   const locale = useLocale();
   const [formValue, setFormValue] = useState<unknown>(
     action.mode === "create"
@@ -521,6 +532,28 @@ function ActionModal({
       binding.CreateForm({ onChange: setFormValue })
     );
 
+  // Direct kinds (WireGuard peer CRUD): the backend for this kind is a
+  // dedicated API surface, not the config Safe Apply diff. The dialog
+  // renders the direct action INSTEAD of "Validate & apply" — routing
+  // the kind through the diff refused with "unsupported desired object
+  // kind" (live witness on the installed dashboard).
+  const direct =
+    binding.direct && client
+      ? {
+          label:
+            binding.direct.label ??
+            (action.mode === "delete" ? "Delete" : "Validate & apply"),
+          dangerous: binding.direct.dangerous ?? action.mode === "delete",
+          action: () =>
+            binding.direct!.run(
+              action.mode,
+              action.target?.ref.id ?? "",
+              formValue,
+              client,
+            ),
+        }
+      : undefined;
+
   return (
     <ConfiguratorShell
       api={safeApply}
@@ -532,6 +565,9 @@ function ActionModal({
       actionBody={binding.help}
       form={form}
       onClose={onClose}
+      direct={direct}
+      suppressSafeApply={Boolean(direct)}
+      frr={frrTx}
     />
   );
 }

@@ -48,6 +48,21 @@ func (s *agentLinuxSource) AnycastOSPFAreas(ctx context.Context) ([]object.ViewO
 func (s *agentLinuxSource) AnycastISISAreas(ctx context.Context) ([]object.ViewObject, error) {
 	return s.fetch(ctx, "isis.area")
 }
+func (s *agentLinuxSource) RoutingVRFs(ctx context.Context) ([]object.ViewObject, error) {
+	return s.fetch(ctx, "routing.vrf")
+}
+func (s *agentLinuxSource) RoutingBFD(ctx context.Context) ([]object.ViewObject, error) {
+	return s.fetch(ctx, "routing.bfd")
+}
+func (s *agentLinuxSource) RoutingRPKI(ctx context.Context) ([]object.ViewObject, error) {
+	return s.fetch(ctx, "routing.rpki")
+}
+func (s *agentLinuxSource) RoutingPIM(ctx context.Context) ([]object.ViewObject, error) {
+	return s.fetch(ctx, "routing.pim")
+}
+func (s *agentLinuxSource) RoutingVRRP(ctx context.Context) ([]object.ViewObject, error) {
+	return s.fetch(ctx, "routing.vrrp")
+}
 func (s *agentLinuxSource) AnycastRouteMaps(ctx context.Context) ([]object.ViewObject, error) {
 	return s.fetch(ctx, "route.map")
 }

@@ -108,6 +108,7 @@ export function InterfaceEditForm({
 /* — VLAN create — */
 export function VlanCreateForm({
   onChange,
+  initial,
 }: {
   onChange: (next: {
     vlanId: number;
@@ -116,13 +117,29 @@ export function VlanCreateForm({
     ipv4: string;
     ipv4Prefix: number;
   }) => void;
+  // The EDIT dialog seeds the form from the stored record (the F-16
+  // prefill contract). An interface record carries addresses as
+  // ["a.b.c.d/nn"] — the first address splits into ipv4 + ipv4Prefix.
+  initial?: {
+    vlanId?: number;
+    name?: string;
+    parent?: string;
+    ipv4?: string;
+    ipv4Prefix?: number;
+    addresses?: string[];
+  };
 }) {
+  const seedAddr = (initial?.ipv4 ?? "") || (initial?.addresses?.[0] ?? "");
+  const seedPrefix =
+    typeof initial?.ipv4Prefix === "number"
+      ? initial.ipv4Prefix
+      : Number(seedAddr.split("/")[1] ?? 24) || 24;
   const [v, setV] = useState({
-    vlanId: 0,
-    name: "",
-    parent: "lan",
-    ipv4: "",
-    ipv4Prefix: 24,
+    vlanId: typeof initial?.vlanId === "number" ? initial.vlanId : 0,
+    name: initial?.name ?? "",
+    parent: initial?.parent ?? "lan",
+    ipv4: seedAddr.split("/")[0] ?? "",
+    ipv4Prefix: seedPrefix,
   });
   return (
     <div className="v1-form-grid">
@@ -193,6 +210,7 @@ export function VlanCreateForm({
 /* — DHCP scope create — */
 export function DhcpScopeForm({
   onChange,
+  initial,
 }: {
   onChange: (next: {
     subnet: string;
@@ -201,13 +219,24 @@ export function DhcpScopeForm({
     gateway: string;
     leaseSeconds: number;
   }) => void;
+  // The EDIT dialog seeds the form from the row's desired record (the
+  // peer/server forms' F-16 prefill contract: ignoring the seed showed
+  // create-time defaults for an existing scope).
+  initial?: {
+    subnet?: string;
+    rangeStart?: string;
+    rangeEnd?: string;
+    gateway?: string;
+    leaseSeconds?: number;
+  };
 }) {
   const [v, setV] = useState({
-    subnet: "",
-    rangeStart: "",
-    rangeEnd: "",
-    gateway: "",
-    leaseSeconds: 3600,
+    subnet: initial?.subnet ?? "",
+    rangeStart: initial?.rangeStart ?? "",
+    rangeEnd: initial?.rangeEnd ?? "",
+    gateway: initial?.gateway ?? "",
+    leaseSeconds:
+      typeof initial?.leaseSeconds === "number" ? initial.leaseSeconds : 3600,
   });
   return (
     <div className="v1-form-grid">
@@ -409,6 +438,7 @@ export function FirewallRuleForm({
 /* — WireGuard server create — */
 export function WireguardServerCreateForm({
   onChange,
+  initial,
 }: {
   onChange: (next: {
     displayName: string;
@@ -418,14 +448,30 @@ export function WireguardServerCreateForm({
     dns: string[];
     mtu: number;
   }) => void;
+  // The EDIT dialog seeds the form from the stored record (the peer
+  // form's F-16 prefill contract applies here too: ignoring the seed
+  // showed create-time defaults for an existing server).
+  initial?: {
+    displayName?: string;
+    name?: string;
+    interface?: string;
+    listenPort?: number;
+    addresses?: string[];
+    dns?: string[];
+    mtu?: number;
+  };
 }) {
   const [v, setV] = useState({
-    displayName: "",
-    interface: "wg0",
-    listenPort: 51820,
-    addresses: ["10.66.66.1/24"] as string[],
-    dns: [] as string[],
-    mtu: 1420,
+    displayName: initial?.displayName ?? initial?.name ?? "",
+    interface: initial?.interface ?? "wg0",
+    listenPort:
+      typeof initial?.listenPort === "number" ? initial.listenPort : 51820,
+    addresses:
+      initial?.addresses && initial.addresses.length > 0
+        ? initial.addresses
+        : (["10.66.66.1/24"] as string[]),
+    dns: initial?.dns ?? ([] as string[]),
+    mtu: typeof initial?.mtu === "number" ? initial.mtu : 1420,
   });
   return (
     <div className="v1-form-grid">
@@ -525,6 +571,7 @@ export function WireguardServerCreateForm({
 /* — WireGuard peer create — */
 export function WireguardPeerCreateForm({
   onChange,
+  initial,
 }: {
   onChange: (next: {
     serverId: string;
@@ -535,15 +582,36 @@ export function WireguardPeerCreateForm({
     persistentKeepalive: number;
     enabled: boolean;
   }) => void;
+  // The EDIT dialog seeds the form from the stored record (bind() passes
+  // the row's desired). Ignoring the seed made every edit silently reset
+  // allowedIPs/endpoint/keepalive to create-time defaults — the F-16
+  // preservation defect on the UI side (live witness: a rename-only edit
+  // PUT 10.66.66.2/32 over the record's real prefixes).
+  initial?: {
+    serverId?: string;
+    displayName?: string;
+    name?: string;
+    publicKey?: string;
+    allowedIPs?: string[];
+    endpoint?: string;
+    persistentKeepalive?: number;
+    enabled?: boolean;
+  };
 }) {
   const [v, setV] = useState({
-    serverId: "",
-    displayName: "",
-    publicKey: "",
-    allowedIPs: ["10.66.66.2/32"] as string[],
-    endpoint: "",
-    persistentKeepalive: 25,
-    enabled: true,
+    serverId: initial?.serverId ?? "",
+    displayName: initial?.displayName ?? initial?.name ?? "",
+    publicKey: initial?.publicKey ?? "",
+    allowedIPs:
+      initial?.allowedIPs && initial.allowedIPs.length > 0
+        ? initial.allowedIPs
+        : (["10.66.66.2/32"] as string[]),
+    endpoint: initial?.endpoint ?? "",
+    persistentKeepalive:
+      typeof initial?.persistentKeepalive === "number"
+        ? initial.persistentKeepalive
+        : 25,
+    enabled: initial?.enabled ?? true,
   });
   return (
     <div className="v1-form-grid">
@@ -651,19 +719,43 @@ export function WireguardPeerCreateForm({
 /* — Xray server create — */
 export function XrayServerCreateForm({
   onChange,
+  initial,
 }: {
   onChange: (next: {
     displayName: string;
     protocol: "vless" | "vmess" | "shadowsocks" | "socks";
     listen: string;
     port: number;
+    // Passthrough fields the form does not render — seeded from the
+    // record and re-emitted on every change so the one-field edit
+    // never drops them (the PUT upserts the whole server).
+    transport?: string;
+    security?: string;
+    enabled?: boolean;
   }) => void;
+  // The EDIT dialog seeds the form from the stored record (the F-16
+  // prefill contract: ignoring the seed showed create-time defaults for
+  // an existing server).
+  initial?: {
+    displayName?: string;
+    name?: string;
+    protocol?: string;
+    listen?: string;
+    port?: number;
+    transport?: string;
+    security?: string;
+    enabled?: boolean;
+  };
 }) {
   const [v, setV] = useState({
-    displayName: "",
-    protocol: "vless" as const,
-    listen: "0.0.0.0",
-    port: 443,
+    displayName: initial?.displayName ?? initial?.name ?? "",
+    protocol: (initial?.protocol ?? "vless") as
+      "vless" | "vmess" | "shadowsocks" | "socks",
+    listen: initial?.listen ?? "0.0.0.0",
+    port: typeof initial?.port === "number" ? initial.port : 443,
+    transport: initial?.transport,
+    security: initial?.security,
+    enabled: initial?.enabled,
   });
   return (
     <div className="v1-form-grid">
@@ -722,6 +814,7 @@ export function XrayServerCreateForm({
 /* — BGP peer create — */
 export function BgpPeerForm({
   onChange,
+  initial,
 }: {
   onChange: (next: {
     displayName: string;
@@ -731,14 +824,24 @@ export function BgpPeerForm({
     password: string;
     enabled: boolean;
   }) => void;
+  // The EDIT dialog seeds the form from the stored record (the F-16
+  // prefill contract).
+  initial?: {
+    displayName?: string;
+    remoteAddr?: string;
+    remoteAs?: number;
+    localAs?: number;
+    password?: string;
+    enabled?: boolean;
+  };
 }) {
   const [v, setV] = useState({
-    displayName: "",
-    remoteAddr: "",
-    remoteAs: 64512,
-    localAs: 64512,
-    password: "",
-    enabled: true,
+    displayName: initial?.displayName ?? "",
+    remoteAddr: initial?.remoteAddr ?? "",
+    remoteAs: typeof initial?.remoteAs === "number" ? initial.remoteAs : 64512,
+    localAs: typeof initial?.localAs === "number" ? initial.localAs : 64512,
+    password: initial?.password ?? "",
+    enabled: initial?.enabled ?? true,
   });
   return (
     <div className="v1-form-grid">
@@ -829,8 +932,125 @@ export function BgpPeerForm({
 }
 
 /* — Static route create — */
+export function RouteMapForm({
+  onChange,
+  initial,
+}: {
+  onChange: (next: {
+    displayName: string;
+    action: string;
+    seq: number;
+    matchPrefixList: string;
+    set: string;
+  }) => void;
+  // The EDIT dialog seeds the form from the stored stanza (the F-16
+  // prefill contract; the id is "name/seq").
+  initial?: {
+    displayName?: string;
+    action?: string;
+    seq?: number;
+    matchPrefixList?: string;
+    set?: string;
+  };
+}) {
+  const [v, setV] = useState({
+    displayName: initial?.displayName ?? "",
+    action: initial?.action ?? "permit",
+    seq: typeof initial?.seq === "number" ? initial.seq : 10,
+    matchPrefixList: initial?.matchPrefixList ?? "",
+    set: initial?.set ?? "",
+  });
+  return (
+    <div className="v1-form-grid">
+      <Field
+        label="Map name"
+        required
+        help="The stanza name BGP/OSPF reference"
+      >
+        <TextInput
+          value={v.displayName}
+          onChange={(displayName, ok) => {
+            const next = { ...v, displayName: ok ? displayName : "" };
+            setV(next);
+            onChange(next);
+          }}
+          validator={(raw) =>
+            /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(raw)
+              ? { ok: true, value: raw }
+              : { ok: false, reason: "Canonical name: letters, digits, . _ -" }
+          }
+          mono
+          ariaLabel="Map name"
+        />
+      </Field>
+      <Field label="Action" required>
+        <select
+          className="v1-input"
+          aria-label="Map action"
+          value={v.action}
+          onChange={(e) => {
+            const next = { ...v, action: e.target.value };
+            setV(next);
+            onChange(next);
+          }}
+        >
+          <option value="permit">permit</option>
+          <option value="deny">deny</option>
+        </select>
+      </Field>
+      <Field label="Sequence" required help="Match evaluation order">
+        <NumberStepper
+          value={v.seq}
+          onChange={(seq) => {
+            const next = { ...v, seq };
+            setV(next);
+            onChange(next);
+          }}
+          min={1}
+          max={65535}
+        />
+      </Field>
+      <Field
+        label="Match prefix-list"
+        required
+        help="ip address prefix-list NAME"
+      >
+        <TextInput
+          value={v.matchPrefixList}
+          onChange={(matchPrefixList, ok) => {
+            const next = { ...v, matchPrefixList: ok ? matchPrefixList : "" };
+            setV(next);
+            onChange(next);
+          }}
+          validator={(raw) =>
+            /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(raw)
+              ? { ok: true, value: raw }
+              : { ok: false, reason: "Canonical prefix-list name" }
+          }
+          mono
+          ariaLabel="Match prefix list"
+        />
+      </Field>
+      <Field label="Set clause" help='Optional, e.g. "localpref 150"'>
+        <TextInput
+          value={v.set}
+          onChange={(set) => {
+            const next = { ...v, set };
+            setV(next);
+            onChange(next);
+          }}
+          mono
+          ariaLabel="Set clause"
+        />
+      </Field>
+    </div>
+  );
+}
+
+/* — Static route create — */
 export function StaticRouteForm({
   onChange,
+  initial,
 }: {
   onChange: (next: {
     destination: string;
@@ -839,13 +1059,22 @@ export function StaticRouteForm({
     iface: string;
     enabled: boolean;
   }) => void;
+  // The EDIT dialog seeds the form from the stored record (the F-16
+  // prefill contract).
+  initial?: {
+    destination?: string;
+    gateway?: string;
+    metric?: number;
+    iface?: string;
+    enabled?: boolean;
+  };
 }) {
   const [v, setV] = useState({
-    destination: "",
-    gateway: "",
-    metric: 100,
-    iface: "lan",
-    enabled: true,
+    destination: initial?.destination ?? "",
+    gateway: initial?.gateway ?? "",
+    metric: typeof initial?.metric === "number" ? initial.metric : 100,
+    iface: initial?.iface ?? "lan",
+    enabled: initial?.enabled ?? true,
   });
   return (
     <div className="v1-form-grid">
@@ -914,6 +1143,7 @@ export function StaticRouteForm({
 /* — QoS class create — */
 export function QosClassForm({
   onChange,
+  initial,
 }: {
   onChange: (next: {
     displayName: string;
@@ -921,12 +1151,20 @@ export function QosClassForm({
     priority: number;
     enabled: boolean;
   }) => void;
+  // The EDIT dialog seeds the form from the stored record (the F-16
+  // prefill contract).
+  initial?: {
+    displayName?: string;
+    rateKbps?: number;
+    priority?: number;
+    enabled?: boolean;
+  };
 }) {
   const [v, setV] = useState({
-    displayName: "",
-    rateKbps: 1000,
-    priority: 4,
-    enabled: true,
+    displayName: initial?.displayName ?? "",
+    rateKbps: typeof initial?.rateKbps === "number" ? initial.rateKbps : 1000,
+    priority: typeof initial?.priority === "number" ? initial.priority : 4,
+    enabled: initial?.enabled ?? true,
   });
   return (
     <div className="v1-form-grid">
@@ -981,67 +1219,44 @@ export function QosClassForm({
   );
 }
 
-/* — DNS zone create — */
+/* — DNS zone record create/edit — the fields mirror the compose
+ * contract (api/config_intent.go): a dns.zone desired carries
+ * {name, address}; the previous {displayName, type, upstream} shape was
+ * refused by the compose ("dns.zone desired is not canonical"). */
 export function DnsZoneForm({
   onChange,
+  initial,
 }: {
-  onChange: (next: {
-    displayName: string;
-    type: "authoritative" | "forward";
-    upstream: string[];
-  }) => void;
+  onChange: (next: { name: string; address: string }) => void;
+  initial?: { name?: string; address?: string };
 }) {
   const [v, setV] = useState({
-    displayName: "",
-    type: "authoritative" as const,
-    upstream: [] as string[],
+    name: initial?.name ?? "",
+    address: initial?.address ?? "",
   });
   return (
     <div className="v1-form-grid">
-      <Field label="Zone name" required>
+      <Field label="Record name" required>
         <TextInput
-          value={v.displayName}
-          onChange={(displayName, ok) => {
-            const next = { ...v, displayName: ok ? displayName : "" };
+          value={v.name}
+          onChange={(name, ok) => {
+            const next = { name: ok ? name : "", address: v.address };
             setV(next);
             onChange(next);
           }}
           validator={validateHostname}
-          ariaLabel="Zone name"
+          ariaLabel="Record name"
         />
       </Field>
-      <Field label="Zone type" required>
-        <Select
-          value={v.type}
-          onChange={(type) => {
-            const next = { ...v, type: type as typeof v.type };
+      <Field label="Address" required help="IPv4 or IPv6 the name resolves to.">
+        <TextInput
+          value={v.address}
+          onChange={(address, ok) => {
+            const next = { name: v.name, address: ok ? address : "" };
             setV(next);
             onChange(next);
           }}
-          options={[
-            { value: "authoritative", label: "Authoritative" },
-            { value: "forward", label: "Forwarder" },
-          ]}
-        />
-      </Field>
-      <Field
-        label="Upstream resolvers (one per line)"
-        help="Required for forward zones."
-      >
-        <textarea
-          className="v1-textarea"
-          rows={3}
-          value={v.upstream.join("\n")}
-          onChange={(e) => {
-            const upstream = e.target.value
-              .split("\n")
-              .map((s) => s.trim())
-              .filter(Boolean);
-            const next = { ...v, upstream };
-            setV(next);
-            onChange(next);
-          }}
-          aria-label="Upstream resolvers"
+          ariaLabel="Record address"
         />
       </Field>
     </div>

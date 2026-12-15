@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -215,6 +216,46 @@ func (h *DNSServiceHost) QuiesceForRecovery(parent context.Context, before DNSSe
 	return nil
 }
 
+// SetEnable is the activation half of a confirmed Safe Apply: the
+// transaction that introduces (or removes) the serving DNS/DHCP
+// configuration owns the unit's enablement, because the enable decision
+// rides the operator-confirmed candidate — there is no separate manual
+// step for it. It verifies the unit identity and the before-state the
+// same way SetActive does; the boot enablement after an apply is
+// verified in the post-state, and a failure surfaces (never a silent
+// fake enable).
+func (h *DNSServiceHost) SetEnable(parent context.Context, before DNSServiceSnapshot, enabled bool) (DNSServiceSnapshot, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if before.Version != 1 {
+		return DNSServiceSnapshot{}, errors.New("invalid DNS service before-state")
+	}
+	ctx, cancel := context.WithTimeout(parent, 25*time.Second)
+	defer cancel()
+	live, err := h.capture(ctx)
+	if err != nil {
+		return DNSServiceSnapshot{}, err
+	}
+	if live != before {
+		return DNSServiceSnapshot{}, errors.New("DNS service changed before lifecycle operation")
+	}
+	if live.Enabled == enabled {
+		return live, nil
+	}
+	operation := "disable"
+	if enabled {
+		operation = "enable"
+	}
+	if _, err := h.run(ctx, []string{"--no-pager", "--no-ask-password", operation, dnsUnitName}); err != nil {
+		return DNSServiceSnapshot{}, errors.New("DNS service enablement outcome uncertain; recovery required")
+	}
+	after, err := h.capture(ctx)
+	if err != nil || after.Enabled != enabled {
+		return DNSServiceSnapshot{}, errors.New("DNS service did not reach requested enablement state")
+	}
+	return after, nil
+}
+
 func runDNSService(parent context.Context, args []string) ([]byte, error) {
 	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
 		return nil, errors.New("DNS service operation unavailable")
@@ -241,4 +282,87 @@ func (b *dnsServiceOutput) Write(p []byte) (int, error) {
 		return 0, errors.New("DNS service output exceeds limit")
 	}
 	return b.Buffer.Write(p)
+}
+
+// DNSServiceControl converges the owned dnsmasq unit after its
+// configuration artifact was swapped inside a Safe Apply transaction.
+// The managed routing adapter calls it after the artifact channel has
+// already been moved, so a converged service reads the final bytes.
+// serve reports whether the candidate configuration carries serving
+// listeners (dhcp-range / server= lines): the confirmed transaction
+// that introduces them owns the unit's enablement and start; the one
+// that removes them stops and disables the unit.
+type DNSServiceControl interface {
+	RestartAfterConfigSwap(ctx context.Context, serve bool) error
+}
+
+// DNSServiceConverger implements DNSServiceControl on top of DNSServiceHost.
+//
+// serve=true: a disabled unit is enabled first (the activation half of
+// the confirmed apply — the installer deliberately leaves duck-dnsmasq
+// disabled because a fresh install carries no serving configuration),
+// an active unit is bounced so dnsmasq reopens the swapped bytes
+// (dnsmasq has no managed reload path here), an inactive enabled unit
+// is started. serve=false: the candidate removed every listener — the
+// unit is stopped and disabled so the page and the boot state stay
+// honest about "no DNS/DHCP service".
+// Every state transition goes through DNSServiceHost, which re-captures
+// the live unit before each mutation and refuses stale before-states.
+type DNSServiceConverger struct {
+	host *DNSServiceHost
+}
+
+func NewDNSServiceConverger(host *DNSServiceHost) *DNSServiceConverger {
+	return &DNSServiceConverger{host: host}
+}
+
+// dnsLifecycleMu serializes the whole capture→enable→stop→start
+// sequence: the boot activation and a confirmed apply's convergence can
+// otherwise interleave their stop/start pairs (live witness on
+// duck-lab-b: the boot bounce raced an apply's bounce — the start
+// received SIGTERM mid-flight, the restart loop hit the start limit,
+// and the journal went recovery-required). The DNS lifecycle is
+// host-global, so the lock is package-level.
+var dnsLifecycleMu sync.Mutex
+
+func (c *DNSServiceConverger) RestartAfterConfigSwap(ctx context.Context, serve bool) error {
+	if c == nil || c.host == nil {
+		return errors.New("DNS service converger requires a service host")
+	}
+	dnsLifecycleMu.Lock()
+	defer dnsLifecycleMu.Unlock()
+	state, err := c.host.Capture(ctx)
+	if err != nil {
+		return fmt.Errorf("DNS service capture: %w", err)
+	}
+	if !serve {
+		// The candidate removed every listener: stop and disable so the
+		// boot state matches the committed "no DNS/DHCP service".
+		if state.Active {
+			if state, err = c.host.SetActive(ctx, state, false); err != nil {
+				return fmt.Errorf("DNS service stop: %w", err)
+			}
+		}
+		if state.Enabled {
+			if _, err = c.host.SetEnable(ctx, state, false); err != nil {
+				return fmt.Errorf("DNS service disable: %w", err)
+			}
+		}
+		return nil
+	}
+	if !state.Enabled {
+		if state, err = c.host.SetEnable(ctx, state, true); err != nil {
+			return fmt.Errorf("DNS service enable: %w", err)
+		}
+	}
+	if state.Active {
+		state, err = c.host.SetActive(ctx, state, false)
+		if err != nil {
+			return fmt.Errorf("DNS service stop: %w", err)
+		}
+	}
+	if _, err := c.host.SetActive(ctx, state, true); err != nil {
+		return fmt.Errorf("DNS service start: %w", err)
+	}
+	return nil
 }

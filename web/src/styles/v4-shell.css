@@ -10,8 +10,11 @@
  */
 
 .duck-shell {
+  /* legacy shell-v2 pinned the desktop shell to 720px; the responsive
+     shell must follow the viewport down to phone widths */
+  min-width: 0;
   display: grid;
-  grid-template-columns: 280px 1fr;
+  grid-template-columns: 280px minmax(0, 1fr);
   grid-template-rows: 1fr auto;
   grid-template-areas:
     "rail main"
@@ -31,10 +34,6 @@
 @media (max-width: 920px) {
   .duck-shell:not([data-mode="easy"]) {
     grid-template-columns: 64px 1fr;
-  }
-  .duck-shell:not([data-mode="easy"]) .duck-rail-name,
-  .duck-shell:not([data-mode="easy"]) .duck-rail-group-label {
-    display: none;
   }
 }
 
@@ -311,43 +310,126 @@
   grid-area: rail;
   background: var(--surface-rail);
   border-right: 1px solid var(--line);
-  padding: var(--space-l) var(--space-s);
-  position: sticky;
-  top: 56px;
-  align-self: start;
-  max-height: calc(100vh - 56px - 56px);
-  overflow-y: auto;
+  padding: var(--space-m) var(--space-s);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  /* No position:sticky — the window never scrolls (main is the scroller),
+   * and a sticky grid item renders with a phantom 56px offset that reads
+   * as a black strip above the first group. */
+  /* The sticky actionbar (~30px, may wrap taller) owns the viewport
+   * bottom; keep the scrollable rail clear of it. */
+  height: calc(100dvh - 56px - 48px);
+  max-height: 100%;
+  overflow: hidden;
 }
-
+.duck-rail-sections {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
 .duck-rail-group {
-  margin-bottom: var(--space-l);
+  margin-bottom: 4px;
 }
+.duck-rail-group-label[aria-current="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.duck-rail-group-label[aria-current="true"] .duck-rail-group-icon {
+  color: inherit;
+}
+/* Group headers share the item row language (shadcn SidebarGroupLabel /
+   macOS System Settings): a quiet hoverable row, leading chevron that
+   rotates open, and a faint count so the operator can see how deep the
+   group is before unfolding it. */
 .duck-rail-group-label {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-s);
   width: 100%;
   background: transparent;
   border: none;
   text-align: left;
   font-family: inherit;
   cursor: pointer;
-  font-size: var(--fs-3xs);
+  font-size: var(--fs-2xs);
   font-weight: var(--fw-semibold);
-  color: var(--text-subtle);
-  letter-spacing: var(--track-caps);
-  padding: var(--space-xs) var(--space-m);
-  text-transform: uppercase;
+  color: var(--text-muted);
+  letter-spacing: var(--track-tight);
+  padding: 8px;
+  min-height: 42px;
+  border-radius: var(--radius-m);
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
 }
 .duck-rail-group-label:hover {
-  color: var(--text);
+  background: var(--surface-row-hover);
+  color: var(--text-strong);
+}
+.duck-rail-group-label:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .duck-rail-group-caret {
-  width: 10px;
+  order: 1;
   display: inline-grid;
   place-items: center;
   color: var(--text-muted);
-  font-size: var(--fs-2xs);
+  transition: transform var(--motion-base) var(--ease-out);
+}
+.duck-rail-group-label[aria-expanded="true"] .duck-rail-group-caret {
+  transform: rotate(90deg);
+  color: var(--accent);
+}
+.duck-rail-group-icon {
+  display: inline-grid;
+  place-items: center;
+  color: var(--text-muted);
+  transition: color var(--motion-fast) var(--ease-out);
+}
+.duck-rail-group-label:hover .duck-rail-group-icon {
+  color: var(--accent);
+}
+.duck-rail-group-title {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.duck-rail-group-count {
+  font-size: var(--fs-3xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-subtle);
+  background: var(--surface-row);
+  border-radius: var(--radius-pill);
+  padding: 1px 7px;
+  line-height: 1.5;
+}
+.duck-rail-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 2px 0 var(--space-s);
+  animation: duck-rail-reveal 160ms var(--ease-out);
+}
+@keyframes duck-rail-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .duck-rail-group-items {
+    animation: none;
+  }
 }
 .duck-rail-group-collapsed {
   margin-bottom: var(--space-s);
@@ -789,6 +871,7 @@
 .easy-headline[data-tone="warn"] {
   border-color: transparent;
 }
+.easy-headline h1.easy-headline-title,
 .easy-headline h2 {
   font-size: var(--fs-4xl);
   margin: 0;
@@ -1475,6 +1558,7 @@
 }
 .v4-page-section .v1-page-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-m);
   background: transparent;
@@ -1502,6 +1586,577 @@
 }
 .v4-page-section .v1-page-toolbar .toolbar-tools {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-m);
+}
+
+/* — Appearance segmented control (Light / System / Dark) — */
+.duck-theme-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface-panel);
+}
+.duck-theme-seg button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+.duck-theme-seg button:hover {
+  color: var(--text);
+  background: var(--surface-row-hover);
+}
+.duck-theme-seg button[aria-pressed="true"] {
+  color: var(--accent-on);
+  background: var(--accent-soft);
+}
+.duck-theme-seg .duck-tooltip {
+  display: none;
+}
+.duck-theme-seg button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .duck-theme-seg button {
+    transition: none;
+  }
+}
+
+/* — Sidebar upgrades: collapse, status, mobile drawer, pagebar — */
+.duck-rail-head {
+  /* Desktop: nothing to show here — the close control only exists inside
+     the mobile drawer, and an empty strip would read as a stray block. */
+  display: none;
+}
+.duck-rail-close {
+  display: none; /* drawer only */
+}
+.duck-rail-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  margin-top: var(--space-l);
+  padding: var(--space-s) var(--space-s);
+  border-top: 1px solid var(--line-soft);
+  color: var(--text-muted);
+  font-size: var(--fs-2xs);
+}
+.duck-rail-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  flex: none;
+}
+.duck-rail-status-dot[data-tone="good"] {
+  background: var(--good);
+}
+.duck-rail-status-dot[data-tone="warn"] {
+  background: var(--warn);
+}
+.duck-rail-status-dot[data-tone="bad"] {
+  background: var(--bad);
+}
+.duck-rail-status-flag {
+  margin-left: auto;
+  padding: 1px var(--space-s);
+  border-radius: var(--radius-pill);
+  background: var(--bad-soft);
+  color: var(--bad-on);
+  font-weight: var(--fw-semibold);
+}
+.duck-rail-collapse {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  width: 100%;
+  margin-top: var(--space-s);
+  padding: var(--space-xs) var(--space-s);
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--text-subtle);
+  font-size: var(--fs-2xs);
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+.duck-rail-collapse:hover {
+  background: var(--surface-row-hover);
+  color: var(--text);
+}
+.duck-rail-collapse:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.duck-rail-collapse {
+  min-height: 40px;
+  flex-shrink: 0;
+}
+.duck-rail-status {
+  margin-top: 8px;
+  flex-shrink: 0;
+}
+@media (min-width: 921px) {
+  .duck-shell[data-sidebar-collapsed="true"]:not([data-mode="easy"]) {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+  .duck-rail[data-collapsed="true"]
+    :is(
+      .duck-rail-name,
+      .duck-rail-group-count,
+      .duck-rail-group-title,
+      .duck-rail-group-caret,
+      .duck-rail-status-flag
+    ) {
+    display: none;
+  }
+  .duck-rail[data-collapsed="true"]
+    :is(.duck-rail-group-label, .duck-rail-collapse, .duck-rail-status) {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 0;
+    width: 100%;
+    min-height: 42px;
+  }
+  .duck-rail[data-collapsed="true"] .duck-rail-collapse svg {
+    transform: scaleX(-1);
+  }
+  .duck-rail[data-collapsed="true"] .duck-rail-group-icon svg {
+    width: 21px;
+    height: 21px;
+  }
+}
+/* Mobile drawer: sidebar off-canvas, hamburger visible */
+.duck-menu-btn {
+  display: none;
+}
+.duck-drawer-scrim {
+  position: fixed;
+  inset: 56px 0 0 0;
+  z-index: 39;
+  border: 0;
+  background: rgba(6, 12, 18, 0.44);
+  cursor: pointer;
+}
+.duck-actionbar {
+  flex-wrap: wrap;
+}
+@media (max-width: 920px) {
+  .duck-menu-btn {
+    display: inline-flex;
+  }
+  .duck-menu-btn .duck-tooltip {
+    left: 0;
+    transform: none;
+  }
+  .duck-shell[data-sidebar="open"] .duck-menu-btn .duck-tooltip {
+    display: none;
+  }
+  .duck-rail-head {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: var(--space-s);
+  }
+  .duck-shell:not([data-mode="easy"]) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "main"
+      "action";
+  }
+  .duck-shell:not([data-mode="easy"]) .duck-rail {
+    position: fixed;
+    top: 56px;
+    left: 0;
+    bottom: 0;
+    z-index: 40;
+    width: min(300px, 84vw);
+    height: auto;
+    max-height: none;
+    transform: translateX(-102%);
+    transition: transform var(--motion-base) var(--ease-out);
+    box-shadow: var(--shadow-lg);
+    padding: var(--space-m);
+  }
+  .duck-shell[data-sidebar="open"]:not([data-mode="easy"]) .duck-rail {
+    transform: translateX(0);
+  }
+  .duck-shell:not([data-sidebar="open"]) .duck-rail .duck-rail-name,
+  .duck-shell:not([data-sidebar="open"]) .duck-rail .duck-rail-group-label {
+    /* keep names: drawer always shows full labels */
+  }
+  .duck-rail-collapse {
+    display: none;
+  }
+  .duck-shell:not([data-sidebar="open"]) .duck-rail {
+    visibility: hidden;
+  }
+  .duck-rail-close {
+    display: inline-flex;
+  }
+  .duck-rail-status .duck-rail-name {
+    display: inline;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .duck-shell:not([data-mode="easy"]) .duck-rail {
+    transition: none;
+  }
+}
+
+/* — Page context bar (breadcrumb + page question) — */
+.duck-pagebar {
+  margin-bottom: var(--space-l);
+}
+.duck-pagebar-crumb {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  font-size: var(--fs-2xs);
+  color: var(--text-subtle);
+  letter-spacing: var(--track-tight);
+}
+.duck-pagebar-crumb [aria-current="page"] {
+  color: var(--text);
+  font-weight: var(--fw-medium);
+}
+.duck-pagebar-q {
+  margin: var(--space-2xs) 0 0;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+/* — Charts — */
+.duck-chart {
+  position: relative;
+  width: 100%;
+  margin-top: var(--space-s);
+}
+.duck-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.duck-chart-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 90px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-m);
+  color: var(--text-faint);
+}
+.duck-chart-tip {
+  position: absolute;
+  top: var(--space-2xs);
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px var(--space-s);
+  border-radius: var(--radius-s);
+  background: var(--surface-elevated);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.duck-chart-tip-v {
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+}
+.duck-chart-tip-t {
+  font-size: var(--fs-3xs);
+  color: var(--text-subtle);
+}
+
+/* — Banner (dashboard alerts) — */
+.v4-banner {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-s);
+  padding: var(--space-m) var(--space-l);
+  border-radius: var(--radius-m);
+  background: var(--bad-soft);
+  color: var(--bad-on);
+  border: 1px solid var(--bad);
+  font-size: var(--fs-s);
+}
+.v4-banner[data-kind="warn"] {
+  background: var(--warn-soft);
+  color: var(--warn-on);
+  border-color: var(--warn);
+}
+
+/* — Narrow screens: the toolbar keeps every control but scrolls on its
+   own axis instead of pushing the whole page wide. Search hides first
+   (keyboard-centric), brand compacts last. — */
+@media (max-width: 920px) {
+  .duck-topbar {
+    /* menu | brand | tools — the search slot is display:none here, so
+       the grid has exactly three placed children. */
+    grid-template-columns: auto auto minmax(0, 1fr);
+    gap: var(--space-m);
+    padding: 0 var(--space-m);
+  }
+  .duck-search-slot {
+    display: none;
+  }
+}
+@media (max-width: 600px) {
+  .duck-topbar {
+    gap: var(--space-s);
+  }
+  .duck-brand {
+    font-size: var(--fs-m);
+  }
+  .duck-brand .duck-mark {
+    width: 24px;
+    height: 24px;
+  }
+  .duck-tools {
+    min-width: 0;
+    justify-self: end;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .duck-tools::-webkit-scrollbar {
+    display: none;
+  }
+  .duck-tools > * {
+    flex: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .v4-page table {
+    display: block;
+    overflow-x: auto;
+  }
+  /* The headline card kept its 56px/1fr/auto grid down to 320px: the
+     auto action column pushed past the viewport and the Open Doctor
+     button clipped (geom sweep witness, 320/360px). Stack it. */
+  .easy-headline {
+    grid-template-columns: 1fr;
+    padding: var(--space-l);
+  }
+  .easy-headline .h-actions {
+    flex-wrap: wrap;
+  }
+}
+
+/* Static Y-scale hints on the bounded line chart */
+.duck-chart-axis {
+  position: absolute;
+  left: var(--space-2xs);
+  font-size: var(--fs-3xs);
+  line-height: 1;
+  color: var(--text-subtle);
+  opacity: 0.85;
+  pointer-events: none;
+  user-select: none;
+}
+.duck-chart-axis-max {
+  top: var(--space-2xs);
+}
+.duck-chart-axis-min {
+  bottom: var(--space-2xs);
+}
+
+/* Live marker on the newest sample of each chart */
+.duck-chart-last {
+  animation: duck-chart-pulse 2.4s ease-in-out infinite;
+}
+@keyframes duck-chart-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .duck-chart-last {
+    animation: none;
+  }
+}
+/* Chart card header: metric name left, live value right */
+.v4-stat-chart-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-m);
+}
+.v4-stat-now {
+  font-size: var(--fs-l);
+  font-weight: var(--fw-semibold);
+  color: var(--text-strong);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Topbar search reads as a real input field in both themes (the legacy
+   v1 inset background disappears against the dark panel). */
+.duck-search .field {
+  background: var(--surface-input);
+  border: 1px solid var(--line-soft);
+  height: 38px;
+}
+.duck-search .field:focus-within {
+  background: var(--surface-elevated);
+  border-color: var(--accent);
+  box-shadow: none;
+}
+.duck-search .field input,
+.duck-search .field input::placeholder {
+  color: var(--text-muted);
+}
+.duck-search .field input {
+  color: var(--text);
+}
+.duck-search .field:focus-within input,
+.duck-search .field:focus-within input::placeholder {
+  color: var(--text-muted);
+}
+
+/* — v4 form rows (Speed Lab, Portal, WAN, Service Discovery, Firewall):
+   stacked label over a full-width themed control, everywhere the same. — */
+.v4-form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: var(--space-m);
+  max-width: 460px;
+}
+.v4-form-row label {
+  font-size: var(--fs-2xs);
+  font-weight: var(--fw-semibold);
+  color: var(--text-muted);
+}
+.v4-form-row input,
+.v4-form-row select {
+  width: 100%;
+  height: 38px;
+  padding: 0 var(--space-m);
+  background: var(--surface-input);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-m);
+  color: var(--text);
+  font: inherit;
+  transition:
+    border-color var(--motion-fast) var(--ease-out),
+    background var(--motion-fast) var(--ease-out);
+}
+.v4-form-row input::placeholder {
+  color: var(--text-faint);
+}
+.v4-form-row select {
+  appearance: none;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--text-muted) 50%),
+    linear-gradient(135deg, var(--text-muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 18px) 17px,
+    calc(100% - 13px) 17px;
+  background-size:
+    5px 5px,
+    5px 5px;
+  background-repeat: no-repeat;
+  padding-right: var(--space-xl);
+}
+.v4-form-row input:focus-visible,
+.v4-form-row select:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  background-color: var(--surface-elevated);
+}
+.v4-form-row input:disabled,
+.v4-form-row select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* — Topbar responsive hardening: controls never wrap, never overlap. — */
+.duck-search .field,
+.duck-search > span,
+.duck-health-chip,
+.duck-mode {
+  white-space: nowrap;
+}
+.duck-search > span > span:not(.search-icon):not(.kbd) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.duck-search > span > .kbd {
+  margin-left: auto;
+}
+@media (max-width: 1100px) {
+  /* the search trigger shrinks to an icon + shortcut hint */
+  .duck-search > span > span:not(.search-icon):not(.kbd) {
+    display: none;
+  }
+  .duck-search {
+    width: 76px !important;
+  }
+}
+@media (max-width: 920px) {
+  /* toolbar owns its remaining space: stretch exactly across its grid
+     track (a justify-self:end item wider than the track would spill
+     LEFT over the brand), keep content right-aligned and scroll the
+     overflow on its own axis */
+  .duck-tools {
+    min-width: 0;
+    width: 100%;
+    justify-self: stretch;
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .duck-tools::-webkit-scrollbar {
+    display: none;
+  }
+  .duck-tools > * {
+    flex: none;
+  }
+  /* the status text lives in the page meta + actionbar already */
+  .duck-health-chip {
+    display: none;
+  }
+}
+
+@media (max-width: 560px) {
+  /* the page-help tool duplicates in-page guidance; on narrow screens
+     the mode, theme, language and session controls matter more, and
+     hiding it lets the toolbar fit without scrolling */
+  .duck-tools > button.duck-tool:first-of-type {
+    display: none;
+  }
+}
+
+/* A successful read or saved draft uses the same semantic colour as the shell. */
+.v4-banner[data-kind="good"],
+.v4-banner[data-kind="ok"] {
+  background: var(--good-soft);
+  border-color: var(--good);
+  color: var(--good-on);
 }

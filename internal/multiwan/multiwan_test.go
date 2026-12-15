@@ -18,7 +18,7 @@ func sampleGroup() Group {
 			{Target: "1.1.1.1", Method: HealthMethodICMP, Timeout: 1 * time.Second},
 		},
 		Interval: 10 * time.Second,
-		Table:    200,
+		Table:    10100,
 		Primary:  "wan-1",
 	}
 }
@@ -120,10 +120,10 @@ func TestTopologyBuildRejectsDuplicateTables(t *testing.T) {
 func TestBuildSortsAndValidates(t *testing.T) {
 	g1 := sampleGroup()
 	g1.ID = "z-last"
-	g1.Table = 201
+	g1.Table = 10201
 	g2 := sampleGroup()
 	g2.ID = "a-first"
-	g2.Table = 200
+	g2.Table = 10100
 	t2, err := Build([]Group{g1, g2}, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -357,5 +357,43 @@ func TestProbeStaleResultIsIgnored(t *testing.T) {
 	sel := choose(g, healthy, now)
 	if sel.Health != "degraded" {
 		t.Fatalf("empty results should produce degraded selection, got %s", sel.Health)
+	}
+}
+
+func TestEvaluatorProbeQualityTracksLossAndRTT(t *testing.T) {
+	g := sampleGroup()
+	g.Probes[0].Member = "wan-1"
+	top, err := Build([]Group{g}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := NewEvaluator(top)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	// 3 successes then 1 failure: 25% loss, RTT from the last success.
+	// The result must carry the member: a bound probe only admits
+	// evidence scoped to that member.
+	for i := 0; i < 3; i++ {
+		e.RecordProbe(ProbeResult{Target: "1.1.1.1", Member: "wan-1", OK: true, RTTUS: 1000 + int64(i), At: now})
+	}
+	e.RecordProbe(ProbeResult{Target: "1.1.1.1", Member: "wan-1", OK: false, At: now})
+	q := e.ProbeQuality()
+	member, ok := q["wan-1"]
+	if !ok {
+		t.Fatalf("quality must cover the bound member, got %v", q)
+	}
+	if member.Probes != 4 || member.Failures != 1 || member.LossPercent != 25 {
+		t.Fatalf("loss accounting mismatch: %+v", member)
+	}
+	if member.RTTUS != 1002 {
+		t.Fatalf("RTT must come from the latest success, got %d", member.RTTUS)
+	}
+	// A member with no probes stays absent, never fabricated.
+	for id := range q {
+		if id != "wan-1" {
+			t.Fatalf("unexpected member %q in quality map", id)
+		}
 	}
 }

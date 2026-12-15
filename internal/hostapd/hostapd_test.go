@@ -2,7 +2,10 @@
 // hostapd configuration model and renderer.
 package hostapd
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestBSSValid(t *testing.T) {
 	good := BSS{Name: "office", Interface: "wlan0", Driver: "nl80211", SSID: "DuckOS", Band: Band5G, Channel: 36, Security: SecWPA3Personal, Passphrase: "correct horse battery"}
@@ -105,4 +108,28 @@ func hashOf(s string) string {
 		h /= 10
 	}
 	return string(buf[i:])
+}
+
+func TestRenderRejectsDirectiveInjectionAndLongWPA2Passphrase(t *testing.T) {
+	good := BSS{Name: "home", Interface: "wlan0", Driver: "nl80211", SSID: "home", Band: Band2G, Channel: 6, Security: SecWPA2Personal, Passphrase: "synthetic-test"}
+	for _, field := range []string{"ssid", "passphrase", "length", "driver", "bridge"} {
+		t.Run(field, func(t *testing.T) {
+			b := good
+			switch field {
+			case "ssid":
+				b.SSID = "home\nctrl_interface=/tmp/other"
+			case "passphrase":
+				b.Passphrase = "testpass\nwpa=0"
+			case "length":
+				b.Passphrase = strings.Repeat("x", 64)
+			case "driver":
+				b.Driver = "nl80211\nlogger_stdout=-1"
+			case "bridge":
+				b.Bridge = "br0\nwpa=0"
+			}
+			if _, err := Render(Config{BSSes: []BSS{b}}); err == nil {
+				t.Fatal("unsafe hostapd configuration rendered")
+			}
+		})
+	}
 }

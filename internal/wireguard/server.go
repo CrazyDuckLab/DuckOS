@@ -14,6 +14,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log"
 	"net/netip"
 	"regexp"
 	"sort"
@@ -85,6 +86,24 @@ type Peer struct {
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
+
+// ErrServerNotFound marks a provably absent server record: the undo
+// path treats it as "no kernel effect" and the recovery clears the
+// intent. Any OTHER catalog error (read failure, decode failure,
+// storage unavailable) is UNKNOWN state — the undo must fail and the
+// intent stay staged until the operator resolves the cause.
+var ErrServerNotFound = errors.New("server not found")
+
+// ErrPeerNotFound marks an absent peer record. The boot recovery
+// treats it as convergence, not failure: completing an interrupted
+// create targets the state "peer absent", and the peer was never
+// committed (live witness: the F-16 brick — the recovery of the
+// refused create failed on Catalog.RemovePeer's "peer not found", the
+// WG service refused to start, and the intent outlived reboots).
+var ErrPeerNotFound = errors.New("peer not found")
+
+// f16Dumped gates the one-shot merged-set trace (F-16 diagnostics).
+var f16Dumped bool
 
 // IsValidIntent returns whether the named intent is one of the
 // canonical isolation modes.
@@ -162,16 +181,44 @@ func (s Server) Validate() error {
 		return errors.New("wireguard server peer limit exceeded")
 	}
 	seenPeers := map[string]bool{}
+	seenIDs := map[string]string{}
 	for _, p := range s.Peers {
 		if err := p.Validate(s.ID); err != nil {
 			return err
 		}
 		if seenPeers[p.PublicKey] {
+			// Diagnostics: F-16 — the merged set carried a key twice;
+			// print the FULL set once for the acceptance trace.
+			if !f16Dumped {
+				f16Dumped = true
+				for _, q := range s.Peers {
+					log.Printf("wireguard: F-16 set: id=%s key=%.14s name=%s", q.ID[:12], q.PublicKey, q.Name)
+				}
+			}
+			log.Printf("wireguard: server %s duplicate peer public key %.12s on peers %s and %s",
+				s.ID, p.PublicKey, seenIDs[p.PublicKey], p.ID)
 			return errors.New("duplicate peer public key")
 		}
 		seenPeers[p.PublicKey] = true
+		seenIDs[p.PublicKey] = p.ID
 	}
 	return nil
+}
+
+// validatePeerUpsert proves a peer mutation against the full peer set:
+// a duplicate public key is refused EXCEPT for the peer being updated
+// itself — an operator edit that re-submits the peer's own key (the
+// dashboard never shows stored keys, so the edit dialog requires a
+// re-entry, which may legitimately be the same key) was refused as a
+// duplicate and the whole peer surface bricked on the staged intent
+// (live witness: duck-lab-b peer edit).
+func validatePeerUpsert(server Server, updated Peer) error {
+	for _, p := range server.Peers {
+		if p.ID != updated.ID && p.PublicKey == updated.PublicKey {
+			return errors.New("duplicate peer public key")
+		}
+	}
+	return updated.Validate(server.ID)
 }
 
 // Validate enforces the bounded peer contract.

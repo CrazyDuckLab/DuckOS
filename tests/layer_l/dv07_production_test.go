@@ -42,6 +42,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -58,6 +59,7 @@ import (
 
 	"github.com/CrazyDuckLab/DuckOS/internal/agent"
 	"github.com/CrazyDuckLab/DuckOS/internal/engine"
+	"github.com/CrazyDuckLab/DuckOS/internal/identity"
 	"github.com/CrazyDuckLab/DuckOS/internal/upgrade"
 )
 
@@ -79,11 +81,43 @@ type upgradeFixture struct {
 	listener net.Listener
 	priv     ed25519.PrivateKey
 	pub      ed25519.PublicKey
+	// principal is the forwarded owner identity the engine forwards
+	// to the agent boundary (CA-004).
+	principal string
 }
+
+// RA-003: the upgrade surface re-authorizes the forwarded operator
+// identity at the agent boundary (CA-004). The fixture wires a real
+// identity service with an enrolled owner and the forwarded-token
+// authorizer; the principal rides the same identity.ForwardedToken
+// contract the public API signs.
+const (
+	dv07AssertionKey = "dv07-upgrade-assertion-synthetic-key"
+	dv07PeerSource   = "198.51.100.7"
+)
 
 func newUpgradeFixture(t *testing.T) *upgradeFixture {
 	t.Helper()
 	dir := t.TempDir()
+	identDir := filepath.Join(dir, "identity")
+	if err := os.MkdirAll(identDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ident, err := identity.Open(identDir)
+	if err != nil {
+		t.Fatalf("identity.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = ident.Close() })
+	if _, err := ident.Enroll("dv07-owner", "dv07-owner-secret-2026!"); err != nil {
+		t.Fatalf("identity.Enroll: %v", err)
+	}
+	ownerTok, _, err := ident.Login("dv07-owner", "dv07-owner-secret-2026!", dv07PeerSource)
+	if err != nil {
+		t.Fatalf("identity.Login: %v", err)
+	}
+	owner := identity.User{Username: "dv07-owner", Role: identity.Owner}
+	principal := identity.ForwardedToken(dv07AssertionKey, owner)
+	_ = ownerTok
 	storeDir := filepath.Join(dir, "store")
 	if err := os.MkdirAll(storeDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -100,6 +134,7 @@ func newUpgradeFixture(t *testing.T) *upgradeFixture {
 	adapter := agent.NewOrchestratorAdapter(orch)
 	handler := agent.NewHandler(nil)
 	handler.EnableUpgrade(adapter)
+	handler.EnableUpgradeAccess(identity.ForwardedAccess{Secret: dv07AssertionKey})
 	sockPath := filepath.Join(dir, "agent.sock")
 	listener, err := net.Listen("unix", sockPath)
 	if err != nil {
@@ -115,17 +150,18 @@ func newUpgradeFixture(t *testing.T) *upgradeFixture {
 		os.Remove(sockPath)
 	})
 	return &upgradeFixture{
-		dir:      dir,
-		storeDir: storeDir,
-		store:    store,
-		orch:     orch,
-		adapter:  adapter,
-		handler:  handler,
-		server:   srv,
-		sockPath: sockPath,
-		listener: listener,
-		priv:     priv,
-		pub:      pub,
+		dir:       dir,
+		storeDir:  storeDir,
+		store:     store,
+		orch:      orch,
+		adapter:   adapter,
+		handler:   handler,
+		server:    srv,
+		principal: principal,
+		sockPath:  sockPath,
+		listener:  listener,
+		priv:      priv,
+		pub:       pub,
 	}
 }
 
@@ -325,13 +361,19 @@ func TestDV07_NegativeUnsignedPackage(t *testing.T) {
 	_ = otherPub
 	payload := buildSignedPackage(t, otherPriv, "rel-evil", "v9.9", "amd64")
 	body := stageRequest(t, f, "op", "rel-evil", "v9.9", "amd64", payload)
-	_, err = eng.UpgradeStage(context.Background(), body)
+	_, err = eng.UpgradeStage(context.Background(), f.principal, body)
 	if err == nil {
 		t.Fatalf("unsigned package accepted: %s", body)
 	}
-	// Engine surfaces the typed Agent-rejected envelope.
-	if !strings.Contains(err.Error(), "Agent rejected upgrade request") {
-		t.Fatalf("expected typed Agent-rejected envelope, got %v", err)
+	// Since the UpgradeRefusal relay, the Engine surfaces the Agent's
+	// OWN refusal verbatim instead of the generic envelope — the honest
+	// signature reason as a typed 422, not a masked proxy error.
+	if !strings.Contains(err.Error(), "signature") {
+		t.Fatalf("expected the agent's signature refusal, got %v", err)
+	}
+	var refusal *engine.UpgradeRefusal
+	if !errors.As(err, &refusal) || refusal.Status != http.StatusUnprocessableEntity {
+		t.Fatalf("expected a typed 422 UpgradeRefusal, got %v", err)
 	}
 	// The ReleaseStore is the honest witness that the
 	// Executor never touched the durable store.
@@ -349,12 +391,16 @@ func TestDV07_NegativeWrongArch(t *testing.T) {
 	eng := engine.New(f.sockPath, "test")
 	payload := buildSignedPackage(t, f.priv, "rel-arm", "v1.0", "arm64")
 	body := stageRequest(t, f, "op", "rel-arm", "v1.0", "arm64", payload)
-	_, err := eng.UpgradeStage(context.Background(), body)
+	_, err := eng.UpgradeStage(context.Background(), f.principal, body)
 	if err == nil {
 		t.Fatalf("wrong-arch package accepted")
 	}
-	if !strings.Contains(err.Error(), "Agent rejected upgrade request") {
-		t.Fatalf("expected typed envelope, got %v", err)
+	if !strings.Contains(err.Error(), "arch") {
+		t.Fatalf("expected the agent's arch refusal, got %v", err)
+	}
+	var refusal *engine.UpgradeRefusal
+	if !errors.As(err, &refusal) || refusal.Status != http.StatusUnprocessableEntity {
+		t.Fatalf("expected a typed 422 UpgradeRefusal, got %v", err)
 	}
 }
 
@@ -365,7 +411,7 @@ func TestDV07_NegativeAgentUnavailable(t *testing.T) {
 	deadEng := engine.New(filepath.Join(os.TempDir(), "duckos-dead.sock"), "test")
 	payload := buildSignedPackage(t, mustKeyLocal(), "rel-x", "v1.0", "amd64")
 	body := stageRequest(t, &upgradeFixture{}, "op", "rel-x", "v1.0", "amd64", payload)
-	_, err := deadEng.UpgradeStage(context.Background(), body)
+	_, err := deadEng.UpgradeStage(context.Background(), "", body)
 	if err == nil {
 		t.Fatalf("unavailable agent accepted")
 	}
@@ -544,6 +590,7 @@ func dv07CrossProcessChild(t *testing.T) {
 	adapter := agent.NewOrchestratorAdapter(orch)
 	handler := agent.NewHandler(nil)
 	handler.EnableUpgrade(adapter)
+	handler.EnableUpgradeAccess(identity.ForwardedAccess{Secret: dv07AssertionKey})
 	listener, err := net.Listen("unix", sockPath)
 	if err != nil {
 		t.Fatal(err)

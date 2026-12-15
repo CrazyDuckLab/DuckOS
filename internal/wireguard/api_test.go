@@ -117,6 +117,7 @@ func newAPI(t *testing.T) (*API, *fakeCatalog, *fakeRunner, *fakeFilesystem) {
 		Access:  fakeAccess{role: identity.Owner},
 		Catalog: cat,
 		Adapter: &KernelAdapter{Resolver: staticResolver{key: fixedKey()}, Runner: runner, Files: fs, Catalog: cat},
+		Intents: newFakeIntents(),
 		Prefix:  "/wireguard/v1/",
 	}, cat, runner, fs
 }

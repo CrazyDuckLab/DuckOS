@@ -44,7 +44,7 @@ func TestDecisionValidateRejectsBadInterfaceName(t *testing.T) {
 }
 
 func TestDecisionJSONRoundTrip(t *testing.T) {
-	d := Decision{Role: RoleServer, DecidedAt: nowTime(), DecidedBy: "operator-1", Reason: "VPS template", NetworkSnapshot: NetworkSnapshot{Interfaces: []Interface{{Name: "eth0", Address: "172.18.4.149/16", Up: true, Kind: "wan"}}, Management: "eth0"}}
+	d := Decision{Role: RoleServer, DecidedAt: nowTime(), DecidedBy: "operator-1", Reason: "VPS template", NetworkSnapshot: NetworkSnapshot{Interfaces: []Interface{{Name: "eth0", Address: "172.29.4.149/16", Up: true, Kind: "wan"}}, Management: "eth0"}}
 	raw, err := d.JSON()
 	if err != nil {
 		t.Fatalf("JSON: %v", err)
@@ -63,7 +63,7 @@ func TestDecisionJSONRoundTrip(t *testing.T) {
 
 func TestDetectorSingleNICWithAddressIsServer(t *testing.T) {
 	d := NewDetector()
-	snap := NetworkSnapshot{Interfaces: []Interface{{Name: "eth0", Address: "172.18.4.149/16", Up: true}}, Management: "eth0"}
+	snap := NetworkSnapshot{Interfaces: []Interface{{Name: "eth0", Address: "172.29.4.149/16", Up: true}}, Management: "eth0"}
 	p := d.Propose(snap)
 	if p.Role != RoleServer {
 		t.Fatalf("Propose = %s, want server (reason: %s)", p.Role, p.Reason)
@@ -101,7 +101,7 @@ func TestDetectorNoInterfacesUpIsCustom(t *testing.T) {
 
 func TestDetectorManagementMismatchIsCustom(t *testing.T) {
 	d := NewDetector()
-	snap := NetworkSnapshot{Interfaces: []Interface{{Name: "eth0", Address: "172.18.4.149/16", Up: true}}, Management: "eth1"}
+	snap := NetworkSnapshot{Interfaces: []Interface{{Name: "eth0", Address: "172.29.4.149/16", Up: true}}, Management: "eth1"}
 	if p := d.Propose(snap); p.Role != RoleCustom {
 		t.Fatalf("Propose = %s, want custom when management does not match the only NIC", p.Role)
 	}

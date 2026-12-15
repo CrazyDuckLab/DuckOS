@@ -22,6 +22,8 @@ import type { PageMeta } from "../pages/registry";
 import { PageFrame } from "./PageFrame";
 import { PageState } from "./PageFrame";
 import type { Messages } from "../i18n/messages";
+import { pageName, pageQuestion } from "../i18n/page-strings";
+import { useLocale } from "../i18n/useLocale";
 
 /**
  * Split a comma/semicolon-separated catalog field into trimmed, non-empty
@@ -57,6 +59,7 @@ export function UnsupportedFeature({
   blocker,
   contract,
 }: UnsupportedFeatureProps) {
+  const locale = useLocale();
   const columns = splitList(page.columns);
   const filters = splitList(page.filters);
   const features = splitList(page.features);
@@ -68,7 +71,7 @@ export function UnsupportedFeature({
       <PageState
         kind="contract-missing"
         bundle={bundle}
-        title={`${page.name} — not available in this build`}
+        title={`${pageName(locale, page)} — not available in this build`}
         body={
           blocker ??
           "This feature is not available in this DuckOS version yet. The UI stays empty on purpose — no fake data, no fake success. Once the underlying API lands, the table renders the columns below."
@@ -89,7 +92,7 @@ export function UnsupportedFeature({
         <div className="card-head">
           <h3>What this page answers</h3>
         </div>
-        <p className="v1-mute">{page.question}</p>
+        <p className="v1-mute">{pageQuestion(locale, page)}</p>
         {page.easyHint && (
           <p className="v1-fs-sm v1-mute">
             <span className="eyebrow">Easy mode summary · </span>

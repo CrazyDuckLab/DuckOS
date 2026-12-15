@@ -40,6 +40,11 @@ var mustHaveKinds = []string{
 	"ospf.area",
 	"isis.area",
 	"route.map",
+	"routing.vrf",
+	"routing.bfd",
+	"routing.rpki",
+	"routing.pim",
+	"routing.vrrp",
 }
 
 func TestSupportedKinds_AreStable(t *testing.T) {
@@ -63,7 +68,7 @@ func TestRegisterAll_WiresEveryKind(t *testing.T) {
 	RegisterAll(e)
 
 	for _, k := range mustHaveKinds {
-		col, err := e.ObjectList(context.Background(), k, object.CollectionParams{})
+		col, err := e.ObjectList(context.Background(), "", k, object.CollectionParams{})
 		if err != nil {
 			t.Errorf("ObjectList(%q) returned error: %v", k, err)
 			continue
@@ -95,7 +100,7 @@ func TestRegisterAll_UnsupportedKindCarriesIssue(t *testing.T) {
 	// A still-unsupported kind must carry the honest
 	// "engine_unavailable" issue. Use a kind the freeze
 	// candidate does not yet back with a real lister.
-	col, err := e.ObjectList(context.Background(), "network.firewall.rule", object.CollectionParams{})
+	col, err := e.ObjectList(context.Background(), "", "network.firewall.rule", object.CollectionParams{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -129,7 +134,7 @@ func TestRegisterAll_RealKindCarriesEngineUnavailableIssue(t *testing.T) {
 	RegisterAll(e)
 
 	for _, k := range []string{"qos.class", "network.interface", "network.route"} {
-		col, err := e.ObjectList(context.Background(), k, object.CollectionParams{})
+		col, err := e.ObjectList(context.Background(), "", k, object.CollectionParams{})
 		if err != nil {
 			t.Fatalf("ObjectList(%q) returned error: %v", k, err)
 		}
@@ -156,7 +161,7 @@ func TestRegisterAll_HonoursCollectionParams(t *testing.T) {
 	e := engine.New("/tmp/duckos-lister-test.sock", "test")
 	RegisterAll(e)
 
-	col, err := e.ObjectList(context.Background(), "xray.user", object.CollectionParams{Limit: 5, After: "abc"})
+	col, err := e.ObjectList(context.Background(), "", "xray.user", object.CollectionParams{Limit: 5, After: "abc"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -172,7 +177,7 @@ func TestRegisterAll_RoundTripJSON(t *testing.T) {
 	e := engine.New("/tmp/duckos-lister-test.sock", "test")
 	RegisterAll(e)
 
-	col, err := e.ObjectList(context.Background(), "dns.zone", object.CollectionParams{})
+	col, err := e.ObjectList(context.Background(), "", "dns.zone", object.CollectionParams{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -189,7 +194,7 @@ func TestRegisterAll_UnknownKindStillResponds(t *testing.T) {
 	e := engine.New("/tmp/duckos-lister-test.sock", "test")
 	RegisterAll(e)
 
-	col, err := e.ObjectList(context.Background(), "no.such.kind", object.CollectionParams{})
+	col, err := e.ObjectList(context.Background(), "", "no.such.kind", object.CollectionParams{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -217,7 +222,7 @@ func TestRegisterAll_LastRegistrationWins(t *testing.T) {
 	override := overrideLister{snap: "production-lister-1"}
 	e.RegisterObjectLister(override)
 
-	col, err := e.ObjectList(context.Background(), "dns.zone", object.CollectionParams{})
+	col, err := e.ObjectList(context.Background(), "", "dns.zone", object.CollectionParams{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -231,6 +236,6 @@ func TestRegisterAll_LastRegistrationWins(t *testing.T) {
 type overrideLister struct{ snap string }
 
 func (o overrideLister) Kind() string { return "dns.zone" }
-func (o overrideLister) List(_ context.Context, _ object.CollectionParams) (object.Collection, error) {
+func (o overrideLister) List(_ context.Context, _ string, _ object.CollectionParams) (object.Collection, error) {
 	return object.Collection{SnapshotID: o.snap, Complete: true, Items: []object.ViewObject{}}, nil
 }

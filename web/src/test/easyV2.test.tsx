@@ -240,6 +240,8 @@ describe("EasyInternetPage", () => {
       />,
     );
     expect(await findByText("10.0.0.1")).toBeTruthy();
+    expect(await findByText("eth0")).toBeTruthy();
+    expect(await findByText("10.0.0.1/24")).toBeTruthy();
   });
 });
 

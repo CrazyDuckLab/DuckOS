@@ -15,6 +15,7 @@ type guardedFirewall interface {
 	InstallForwardGuard(context.Context, NFTSnapshot) (NFTSnapshot, error)
 	ApplyGuarded(context.Context, Config, NFTSnapshot) (NFTSnapshot, error)
 	ReleaseForwardGuard(context.Context) error
+	VerifyScope(context.Context, NFTSnapshot, string) error
 }
 type privateRouteKernel interface {
 	checkScope(RouteSnapshot) error

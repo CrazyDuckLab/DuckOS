@@ -8,7 +8,7 @@ function makeOverview(over: Partial<Overview> = {}): Overview {
     observedAt: new Date().toISOString(),
     environment: "test",
     system: {
-      hostname: "duck-dev-01",
+      hostname: "duck-lab-a",
       kernel: "Linux",
       os: "Debian",
       architecture: "x86_64",
@@ -25,7 +25,7 @@ function makeOverview(over: Partial<Overview> = {}): Overview {
         mac: "00:15:5d:04:07:07",
         state: "up",
         addresses: [
-          { address: "172.18.4.149", family: "ipv4", prefixLength: 16 },
+          { address: "172.29.4.149", family: "ipv4", prefixLength: 16 },
           { address: "fe80::1", family: "ipv6", prefixLength: 64 },
         ],
       },
@@ -69,19 +69,19 @@ describe("searchObjects", () => {
     expect(eth0Hit?.ref).toEqual({ kind: "network.interface", id: "eth0" });
   });
 
-  it("finds an interface by IP prefix (172.18)", () => {
+  it("finds an interface by IP prefix (172.29)", () => {
     const overview = makeOverview();
-    const hits = searchObjects("172.18", overview);
+    const hits = searchObjects("172.29", overview);
     expect(hits.length).toBeGreaterThan(0);
-    expect(hits.some((h) => h.id === "172.18.4.149")).toBe(true);
+    expect(hits.some((h) => h.id === "172.29.4.149")).toBe(true);
   });
 
   it("finds an interface by exact IPv4 address", () => {
     const overview = makeOverview();
-    const hits = searchObjects("172.18.4.149", overview);
+    const hits = searchObjects("172.29.4.149", overview);
     expect(hits.length).toBeGreaterThan(0);
     const addressHit = hits.find((h) => h.kind === "address");
-    expect(addressHit?.displayName).toBe("172.18.4.149");
+    expect(addressHit?.displayName).toBe("172.29.4.149");
     expect(addressHit?.route).toBe("/interfaces");
   });
 
@@ -102,7 +102,7 @@ describe("searchObjects", () => {
 
   it("surfaces the system hostname", () => {
     const overview = makeOverview();
-    const hits = searchObjects("duck-dev-01", overview);
+    const hits = searchObjects("duck-lab-a", overview);
     expect(hits.some((h) => h.kind === "device")).toBe(true);
   });
 

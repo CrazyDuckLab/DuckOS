@@ -1,13 +1,18 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
 	"net"
+	"net/http"
+	"net/url"
 	"os"
+	"time"
 
 	"github.com/CrazyDuckLab/DuckOS/internal/api"
 	"github.com/CrazyDuckLab/DuckOS/internal/engine"
@@ -18,8 +23,7 @@ import (
 	"github.com/CrazyDuckLab/DuckOS/internal/network"
 	"github.com/CrazyDuckLab/DuckOS/internal/objectlisters"
 	"github.com/CrazyDuckLab/DuckOS/internal/state"
-	"github.com/CrazyDuckLab/DuckOS/internal/wireguard"
-	"github.com/CrazyDuckLab/DuckOS/internal/xray"
+	"github.com/CrazyDuckLab/DuckOS/internal/subscription"
 	"github.com/CrazyDuckLab/DuckOS/pkg/brand"
 	"github.com/CrazyDuckLab/DuckOS/pkg/buildinfo"
 )
@@ -33,8 +37,8 @@ func main() {
 	identityDir := flag.String("identity-dir", "", "Optional pre-created private local identity directory")
 	configDir := flag.String("config-dir", "/var/lib/duckos/config", "Canonical configuration journal directory")
 	policyDir := flag.String("policy-dir", "/var/lib/duckos/policy", "Per-object policy overlay directory")
-	wgCatalogDir := flag.String("wireguard-catalog-dir", "/var/lib/duckos/wireguard", "WireGuard durable catalog directory (read-only)")
-	xrayCatalogDir := flag.String("xray-catalog-dir", "/var/lib/duckos/xray", "Xray durable catalog directory (read-only)")
+	wgCatalogDir := flag.String("wireguard-catalog-dir", "/var/lib/duckos/wireguard", "Deprecated compatibility flag; catalogs are read from the Agent over IPC")
+	xrayCatalogDir := flag.String("xray-catalog-dir", "/var/lib/duckos/xray", "Deprecated compatibility flag; catalogs are read from the Agent over IPC")
 	tlsCert := flag.String("tls-cert", "", "TLS certificate PEM with loopback IP SAN; requires --tls-key")
 	tlsKey := flag.String("tls-key", "", "Private TLS key PEM; requires --tls-cert")
 	webDir := flag.String("web-dir", "/opt/duckos/current/web", "Compiled dashboard directory")
@@ -68,25 +72,12 @@ func main() {
 		log.Fatal(err)
 	}
 	eng := engine.New(*socket, *environment)
-	// DV01 source-backed listers: open the wireguard / xray
-	// durable catalogs (read-only access; the Agent owns
-	// writes). A nil catalog produces honest engine_unavailable
-	// on the corresponding /api/v1/objects/{kind} path; the
-	// contract forbids fake-empty Complete=true on a missing
-	// source.
-	var wgCatalog *wireguard.FileCatalog
-	if c, err := wireguard.OpenFileCatalog(*wgCatalogDir); err == nil {
-		wgCatalog = c
-	} else {
-		log.Printf("wireguard catalog unavailable; listers will report engine_unavailable: %v", err)
-	}
-	var xcCatalog *xray.FileCatalog
-	if c, err := xray.OpenFileCatalog(*xrayCatalogDir); err == nil {
-		xcCatalog = c
-	} else {
-		log.Printf("xray catalog unavailable; listers will report engine_unavailable: %v", err)
-	}
-	objectlisters.RegisterAllWithRealSourcesAndLinuxSource(eng, wgCatalog, xcCatalog, nil, newAgentLinuxSource(*socket))
+	// The Agent owns the only authoritative catalogs. Opening another
+	// FileCatalog here creates divergent state and never observes Agent writes.
+	_ = wgCatalogDir // retain old service argument compatibility; no local store
+	source := newAgentLinuxSource(*socket)
+	objectlisters.RegisterAllWithRealSourcesAndLinuxSource(eng, nil, nil, nil, source)
+	registerAgentCatalogListers(eng, source, assertionKey)
 	// Wire the canonical config coordinator. The Agent
 	// holds the privileged execution journal; the API
 	// server mirrors it locally for revision/status reads.
@@ -107,6 +98,20 @@ func main() {
 		log.Printf("config journal unavailable; Prepare/Confirm/Rollback will refuse: %v", configErr)
 	}
 	handler, err := api.New(eng, token, *listen, *webDir)
+	// Public subscription delivery: /sub/<opaque-token>. The
+	// token table is the SAME durable file the agent's center
+	// issues into (shared state directory); content rendering is
+	// delegated to the agent's center preview endpoint through
+	// the existing authenticated IPC, so the public daemon never
+	// touches the vault and delivery works with no operator
+	// session.
+	if h2 := handler; h2 != nil {
+		if delivery := enableSubscriptionDelivery(*xrayCatalogDir, eng, assertionKey); delivery != nil {
+			h2.SetSubscriptionDelivery(delivery)
+		} else {
+			log.Printf("subscription delivery disabled: token store unavailable under %s", *xrayCatalogDir)
+		}
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -163,4 +168,91 @@ func main() {
 
 func openPolicyStoreForStartup(policyDir string) (*identity.PolicyStore, error) {
 	return identity.OpenPolicyStore(policyDir, identity.NewPolicy())
+}
+
+// enableSubscriptionDelivery builds the public /sub handler. The
+// token store is opened read-write from the shared Xray state
+// directory; content is rendered by the agent through the IPC
+// proxy. A nil return means delivery is not available and must be
+// reported honestly, not faked.
+func enableSubscriptionDelivery(catalogDir string, eng *engine.Engine, assertionKey string) http.Handler {
+	// AUD-07: the delivery daemon holds NO token table of its own.
+	// Every request is validated authoritatively against the
+	// agent-side store through the restricted IPC (the delivery
+	// principal may only call preview + delivery-validate), so
+	// revocation and rotation are effective immediately — no
+	// restart, no stale cache. IPC failure fails CLOSED (uniform
+	// 404), never on a stale in-memory catalog.
+	delivery := subscription.NewDeliveryHandler(nil, nil)
+	delivery.Prefix = "/sub"
+	// The delivery daemon acts as the dedicated service principal
+	// "duck-api-delivery"; its forwarded token is scoped to render +
+	// validate; it never forwards subscriber tokens anywhere except
+	// the validate endpoint, over a local trusted IPC.
+	serviceToken := identity.ForwardedToken(assertionKey, identity.User{
+		Username: "duck-api-delivery",
+		Role:     identity.NetworkAdmin,
+	})
+	delivery.Validate = func(token string) (string, bool) {
+		subID, ok := validateThroughIPC(eng, token, serviceToken)
+		if !ok {
+			return "", false
+		}
+		return subID, true
+	}
+	_ = catalogDir
+	delivery.Render = func(subID string) ([]byte, error) {
+		// Subscription records issued by the management surface may
+		// reference either a group or a profile-based subscription;
+		// try the group shape first, then the profile shape.
+		if data, err := renderThroughIPC(eng, "group", subID, subscription.FormatBase64, serviceToken); err == nil {
+			return data, nil
+		}
+		return renderThroughIPC(eng, "subscription", subID, subscription.FormatBase64, serviceToken)
+	}
+	delivery.RenderFormat = func(subID string, format subscription.Format) ([]byte, error) {
+		if data, err := renderThroughIPC(eng, "group", subID, format, serviceToken); err == nil {
+			return data, nil
+		}
+		return renderThroughIPC(eng, "subscription", subID, format, serviceToken)
+	}
+	return delivery
+}
+
+func renderThroughIPC(eng *engine.Engine, kind, subID string, format subscription.Format, token string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	path := "/api/v1/xray/center/preview/" + kind + "/" + url.PathEscape(subID)
+	rawQuery := ""
+	if format != "" && format != subscription.FormatBase64 {
+		rawQuery = "format=" + url.QueryEscape(string(format))
+	}
+	status, data, _, err := eng.XrayProxy(ctx, http.MethodGet, path, rawQuery, token, "", "", nil)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("render returned status %d", status)
+	}
+	return data, nil
+}
+
+// validateThroughIPC asks the agent's restricted delivery-validate
+// endpoint. Any failure (timeout, IPC error, non-200) fails CLOSED.
+func validateThroughIPC(eng *engine.Engine, token, serviceToken string) (string, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	body, _ := json.Marshal(map[string]string{"token": token})
+	status, data, _, err := eng.XrayProxy(ctx, http.MethodPost, "/api/v1/xray/center/delivery-validate", "", serviceToken, "", "", bytes.NewReader(body))
+	if err != nil || status != http.StatusOK {
+		return "", false
+	}
+	var resp struct {
+		OK    bool   `json:"ok"`
+		SubID string `json:"subId"`
+	}
+	if json.Unmarshal(data, &resp) != nil || !resp.OK || resp.SubID == "" {
+		return "", false
+	}
+	return resp.SubID, true
 }

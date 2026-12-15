@@ -84,6 +84,12 @@ func (s *Supervisor) Stage(plan Plan) error {
 	if pkg.Manifest.InputSchema != 1 || pkg.Manifest.OutputSchema != 1 || len(pkg.Manifest.Dependencies) != 0 {
 		return errors.New("upgrade: schema/host migration is not supported by this activation path")
 	}
+	// Downgrade admission: a target older than the running build is
+	// refused unless its signed manifest explicitly declares the
+	// compatible-downgrade capability.
+	if err := AssessDowngrade(s.o.runningVersionLocked(), pkg.Manifest.TargetVersion, pkg.Manifest.Capabilities); err != nil {
+		return err
+	}
 	if err := s.prepare(plan.Release.ID, pkg); err != nil {
 		return err
 	}

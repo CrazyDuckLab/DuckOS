@@ -10,7 +10,6 @@ func TestDNSServiceBoundary(t *testing.T) {
 	for _, line := range []string{
 		"User=duck-dnsmasq", "Group=duck-dnsmasq", "UMask=0077",
 		"ConditionPathExists=/etc/duckos-dnsmasq/dnsmasq.conf",
-		"ConditionPathExists=/run/duckos-agent/network-ready",
 		"ProtectSystem=strict", "ProtectHome=yes", "NoNewPrivileges=yes",
 		"StateDirectory=duckos-dnsmasq", "StateDirectoryMode=0700",
 		"RuntimeDirectoryMode=0700", "LimitCORE=0",
@@ -18,6 +17,15 @@ func TestDNSServiceBoundary(t *testing.T) {
 		if !strings.Contains("\n"+unit, "\n"+line+"\n") {
 			t.Errorf("missing boundary %s", line)
 		}
+	}
+	// The readiness-marker condition is deliberately ABSENT: the agent
+	// is the sole activator (Type=simple makes the agent "active" before
+	// its startup completes, so the systemd condition raced the marker —
+	// live witness: an enabled unit skipped its start after every
+	// reboot). The agent syncs the marker and converges the unit from
+	// the journaled configuration (boot activation + confirmed applies).
+	if strings.Contains(unit, "ConditionPathExists=/run/duckos-agent/network-ready") {
+		t.Error("the marker condition must not gate the unit: the agent owns the activation")
 	}
 	for _, forbidden := range []string{"--no-daemon", "--log-queries", "SupplementaryGroups=duckos", "CAP_SYS_ADMIN", "--conf-dir="} {
 		if strings.Contains(unit, forbidden) {

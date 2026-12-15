@@ -6,11 +6,25 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 
 	"github.com/CrazyDuckLab/DuckOS/internal/identity"
 )
+
+// loginSourceKey derives the trusted rate-limiting key from the direct
+// TCP peer address (CA-002). Spoofable forwarding headers such as
+// X-Forwarded-For are deliberately never consulted: the failure budget
+// must key on something the client cannot forge. IPv6 literals arrive
+// canonical from RemoteAddr; the port is stripped so the budget tracks
+// the host, not the ephemeral source port.
+func loginSourceKey(remoteAddr string) string {
+	if host, _, err := net.SplitHostPort(remoteAddr); err == nil && host != "" {
+		return host
+	}
+	return remoteAddr
+}
 
 // EnableIdentity is startup-only; ownership and Close remain with the caller.
 // Without this explicit opt-in the existing observation-only contract remains.
@@ -103,7 +117,7 @@ func (h *Handler) serveIdentity(w http.ResponseWriter, r *http.Request) {
 		if !identityBody(w, r, &input) {
 			return
 		}
-		issued, session, err := h.identity.Login(input.Username, input.Password)
+		issued, session, err := h.identity.Login(input.Username, input.Password, loginSourceKey(r.RemoteAddr))
 		if err != nil {
 			identityError(w, r, err)
 			return

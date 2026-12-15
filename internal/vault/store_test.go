@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/CrazyDuckLab/DuckOS/internal/state"
@@ -174,5 +175,43 @@ func TestVaultDatabaseBounds(t *testing.T) {
 	key, ref := fixture(t)
 	if _, err := decodeDatabase(key, ref.KeyID, bytes.Repeat([]byte("x"), state.MaxConfigBytes+1)); err == nil {
 		t.Fatal("oversized database accepted")
+	}
+}
+
+// TestPutPreservesRevocationTombstones restores the rc9-witness
+// protective review (94ebc9b): storing a new record version must
+// carry every existing tombstone forward — a revoked reference stays
+// revoked across any later Put, restart-free.
+func TestPutPreservesRevocationTombstones(t *testing.T) {
+	key, ref := fixture(t)
+	path := privateDirectory(t)
+	s, err := InitializeStore(path, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	first, err := s.Put(ref.ID, ref.Purpose, []byte("synthetic-one"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Revoke(first.ID, first.Revision, "operator", "test-revoke"); err != nil {
+		t.Fatal(err)
+	}
+	// A later Put of another record version must carry every existing
+	// tombstone forward (the rc9-witness protective review; 94ebc9b).
+	if _, err := s.Put(strings.Repeat("d", 32), ref.Purpose, []byte("synthetic-two")); err != nil {
+		t.Fatal(err)
+	}
+	if !s.IsRevoked(first) {
+		t.Fatal("a revoked reference must stay revoked across a later Put")
+	}
+	s.Close()
+	if s2, err := OpenStore(path, key); err != nil {
+		t.Fatal(err)
+	} else {
+		defer s2.Close()
+		if !s2.IsRevoked(first) {
+			t.Fatal("the tombstone must also survive a reopen of the store")
+		}
 	}
 }

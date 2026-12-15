@@ -1,0 +1,20 @@
+import { chromium } from "playwright";
+const BASE = "http://127.0.0.1:8080";
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+await page.goto(BASE + "/", { waitUntil: "domcontentloaded" });
+const pwField = page.locator('input[type="password"]').first();
+await pwField.waitFor({ state: "visible", timeout: 15000 });
+const uf = page.locator('input[name="username"], input[autocomplete="username"]').first();
+if (await uf.count()) await uf.fill("owner");
+await pwField.fill(process.env.PW);
+await page.keyboard.press("Enter");
+await page.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => {});
+await page.goto(BASE + "/#/tunnels/wireguard/peers", { waitUntil: "domcontentloaded" });
+await page.waitForTimeout(3000);
+const attrs = await page.evaluate(() => {
+  const spans = [...document.querySelectorAll("main [data-object-id]")];
+  return spans.map(s => s.getAttribute("data-object-id") + " :: " + s.closest("[class*=row], tr, li, div")?.textContent?.trim().slice(0, 40));
+});
+console.log("rows:", JSON.stringify(attrs, null, 1));
+await browser.close();

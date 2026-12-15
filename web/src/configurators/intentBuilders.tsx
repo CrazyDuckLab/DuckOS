@@ -20,6 +20,7 @@
 import { createElement, type ReactNode } from "react";
 import type { ConfigIntent, SupportedObjectKind } from "../api/types";
 import type { Messages } from "../i18n/messages";
+import { APIClient, type FetchResult } from "../api/client";
 import {
   BgpPeerForm,
   DhcpScopeForm,
@@ -27,7 +28,7 @@ import {
   FirewallRuleForm,
   InterfaceEditForm,
   QosClassForm,
-  StaticRouteForm,
+  RouteMapForm,
   VlanCreateForm,
   WireguardPeerCreateForm,
   WireguardServerCreateForm,
@@ -64,6 +65,24 @@ export interface KindBinding {
    * submission. The ConfiguratorShell gates Apply on this. */
   validate: (value: unknown) => boolean;
   help?: ReactNode;
+  /**
+   * Direct channel for kinds whose backend is a dedicated API surface
+   * (WireGuard peer CRUD) rather than the config Safe Apply diff.
+   * When set, the dialog renders this as the apply action and skips
+   * the config-intent path entirely — the backend refuses
+   * "wireguard.peer" in the config diff (live witness: "unsupported
+   * desired object kind").
+   */
+  direct?: {
+    label?: string;
+    dangerous?: boolean;
+    run: (
+      mode: "create" | "edit" | "delete",
+      id: string,
+      value: unknown,
+      client: APIClient,
+    ) => Promise<FetchResult<unknown>>;
+  };
 }
 
 /* — Helper to bind a typed form component to a KindBinding — */
@@ -81,12 +100,14 @@ function bind<V>(config: {
   validate: (value: V) => boolean;
   initial: V;
   help?: ReactNode;
+  direct?: KindBinding["direct"];
 }): KindBinding {
   return {
     createTitle: config.createTitle,
     editTitle: config.editTitle,
     deleteTitle: config.deleteTitle,
     help: config.help,
+    direct: config.direct,
     CreateForm: ({ onChange }) =>
       createElement(config.Form, {
         initial: config.initial,
@@ -228,6 +249,100 @@ const wireguardPeerBinding: KindBinding = bind({
   intentForDelete: (id, revision) => ({
     objects: [{ kind: "wireguard.peer", id, desired: null, revision }],
   }),
+  // The peer CRUD backend is the dedicated /api/v1/wireguard surface,
+  // not the config Safe Apply diff: the diff refuses the kind
+  // ("unsupported desired object kind" — live witness on the installed
+  // dashboard). The dialog routes create/edit/delete here directly.
+  direct: {
+    run: async (mode, id, value, client) => {
+      const v = value as {
+        serverId?: string;
+        displayName?: string;
+        publicKey?: string;
+        allowedIPs?: string[];
+        endpoint?: string;
+        persistentKeepalive?: number;
+        enabled?: boolean;
+      };
+      const body: Record<string, unknown> & { id?: string } = {
+        serverId: v.serverId,
+        name: v.displayName,
+        publicKey: v.publicKey,
+        // The textarea stores one prefix per line; the API expects the
+        // string array. A 422 here surfaced the form's raw string.
+        allowedIPs: Array.isArray(v.allowedIPs)
+          ? v.allowedIPs
+          : String(v.allowedIPs ?? "")
+              .split(/[\n,]+/)
+              .map((x) => x.trim())
+              .filter(Boolean),
+        endpoint: v.endpoint,
+        persistentKeepalive: v.persistentKeepalive,
+        enabled: v.enabled ?? true,
+        // The peer's isolation policy is a canonical backend enum; the
+        // dialog's allowedIPs-driven custom mode matches the site-to-site
+        // peers the operator manages here.
+        intent: "custom",
+      };
+      if (mode === "create") {
+        // The backend requires a canonical peer id (32 hex) on create;
+        // the catalog generates none — the caller supplies it.
+        const peer = {
+          ...body,
+          id: (body.id ?? crypto.randomUUID().replaceAll("-", "")) as string,
+        };
+        const r = await client.wireguardCreatePeer(peer);
+        return r.ok
+          ? { ok: true as const, data: r.data, age: 0 }
+          : {
+              ok: false as const,
+              reason: "failed" as const,
+              message: r.message ?? "peer create refused",
+              status: r.status,
+            };
+      }
+      if (mode === "edit") {
+        // The edit form omits the server field (a peer belongs to one
+        // server); the PUT body must still carry the serverId — resolve
+        // it from the catalog record (live witness: "wireguard peer
+        // requires a server id" bricked every peer edit).
+        let serverRef = v.serverId;
+        if (!serverRef) {
+          const existing = await client.wireguardPeer(id);
+          if (
+            existing.ok &&
+            existing.data &&
+            typeof existing.data === "object"
+          ) {
+            serverRef = (existing.data as unknown as Record<string, unknown>)
+              .serverId as string;
+          }
+        }
+        const r = await client.wireguardUpdatePeer(id, {
+          ...body,
+          id,
+          serverId: serverRef,
+        });
+        return r.ok
+          ? { ok: true as const, data: r.data, age: 0 }
+          : {
+              ok: false as const,
+              reason: "failed" as const,
+              message: r.message ?? `peer update: HTTP ${r.status}`,
+              status: r.status,
+            };
+      }
+      const r = await client.wireguardDeletePeer(id);
+      return r.ok
+        ? { ok: true as const, data: r.data, age: 0 }
+        : {
+            ok: false as const,
+            reason: "failed" as const,
+            message: r.message ?? "peer delete refused",
+            status: r.status,
+          };
+    },
+  },
   validate: (v) =>
     typeof v.displayName === "string" &&
     v.displayName.length > 0 &&
@@ -238,7 +353,12 @@ const wireguardPeerBinding: KindBinding = bind({
   help: "Public keys are required. The dashboard shows sha256 digests; paste the raw base64 key here only on creation.",
 });
 
-/* — xray.server — */
+/* — xray.server — the backend is the dedicated /api/v1/xray surface
+ * (full CRUD proxied to the agent); the config diff refused the kind
+ * ("unsupported desired object kind"), so the dialog routes
+ * create/edit/delete directly, like the WireGuard peer. The PUT body
+ * carries the FULL server (the handler upserts the whole record) —
+ * transport/security/enabled ride from the stored row. */
 const xrayServerBinding: KindBinding = bind({
   createTitle: (b) => b.intent.createXrayServer,
   editTitle: (b) => b.intent.editXrayServer,
@@ -253,7 +373,68 @@ const xrayServerBinding: KindBinding = bind({
     objects: [{ kind: "xray.server", id, desired: null, revision }],
   }),
   validate: (v) =>
-    typeof v.displayName === "string" && v.displayName.length > 0,
+    typeof (v as { displayName?: string } | undefined)?.displayName ===
+      "string" && (v as { displayName: string }).displayName.length > 0,
+  direct: {
+    run: async (mode, id, value, client) => {
+      const v = (value ?? {}) as {
+        displayName?: string;
+        name?: string;
+        protocol?: string;
+        listen?: string;
+        port?: number;
+        // Stored-row fields the form does not render — preserved.
+        transport?: string;
+        security?: string;
+        enabled?: boolean;
+      };
+      const full = {
+        id,
+        name: v.displayName ?? v.name ?? "",
+        protocol: v.protocol ?? "vless",
+        transport: v.transport ?? "tcp",
+        security: v.security ?? "none",
+        listen: v.listen ?? "0.0.0.0",
+        port: typeof v.port === "number" ? v.port : 443,
+        enabled: v.enabled ?? true,
+      };
+      if (mode === "create") {
+        const created = {
+          ...full,
+          id: crypto.randomUUID().replaceAll("-", ""),
+        };
+        const r = await client.xrayCreateServer(created);
+        return r.ok
+          ? { ok: true as const, data: r.data, age: 0 }
+          : {
+              ok: false as const,
+              reason: "failed" as const,
+              message: r.message ?? "xray server create refused",
+              status: r.status,
+            };
+      }
+      if (mode === "edit") {
+        const r = await client.xrayUpdateServer(id, full);
+        return r.ok
+          ? { ok: true as const, data: r.data, age: 0 }
+          : {
+              ok: false as const,
+              reason: "failed" as const,
+              message: r.message ?? `xray server update: HTTP ${r.status}`,
+              status: r.status,
+            };
+      }
+      const r = await client.xrayDeleteServer(id);
+      return r.ok
+        ? { ok: true as const, data: r.data, age: 0 }
+        : {
+            ok: false as const,
+            reason: "failed" as const,
+            message: r.message ?? "xray server delete refused",
+            status: r.status,
+          };
+    },
+  },
 });
 
 /* — qos.class — */
@@ -275,15 +456,17 @@ const qosClassBinding: KindBinding = bind({
     v.displayName.length > 0 &&
     typeof v.rateKbps === "number" &&
     v.rateKbps > 0,
+  help: "Class objects commit through the QoS plan surface (P067): the plan generator renders the tc steps from the committed classes and the apply runs through the QoS Safe Apply.",
 });
 
-/* — dns.zone — */
+/* — dns.zone — the desired shape mirrors the compose contract
+ * ({name, address}); the delete resolves by record name. */
 const dnsZoneBinding: KindBinding = bind({
   createTitle: (b) => b.intent.createDnsZone,
   editTitle: (b) => b.intent.editDnsZone,
   deleteTitle: (b) => b.intent.deleteDnsZone,
   Form: DnsZoneForm,
-  initial: { displayName: "", type: "authoritative", upstream: [] },
+  initial: { name: "", address: "" },
   intentForCreate: (v) => ({ objects: [{ kind: "dns.zone", desired: v }] }),
   intentForUpdate: (id, v, revision) => ({
     objects: [{ kind: "dns.zone", id, desired: v, revision }],
@@ -292,7 +475,10 @@ const dnsZoneBinding: KindBinding = bind({
     objects: [{ kind: "dns.zone", id, desired: null, revision }],
   }),
   validate: (v) =>
-    typeof v.displayName === "string" && v.displayName.length > 0,
+    typeof v.name === "string" &&
+    v.name.length > 0 &&
+    typeof v.address === "string" &&
+    v.address.length > 0,
 });
 
 /* — dhcp.subnet — */
@@ -351,20 +537,277 @@ const bgpPeerBinding: KindBinding = bind({
     typeof v.remoteAddr === "string" &&
     v.remoteAddr.length > 0,
   help: "BGP passwords are stored only inside the Engine and are never returned to the dashboard.",
+  // The config compose carries network-scope objects only; a BGP
+  // session is a routing-protocol object owned by the FRR surface
+  // (/api/v1/frr/apply + confirm — the same transactional channel the
+  // A/B adjacency campaign used). The direct channel composes the
+  // typed session and drives the two-step FRR transaction.
+  direct: {
+    run: async (mode, _id, value, client) => {
+      const v = value as {
+        displayName?: string;
+        remoteAddr?: string;
+        remoteAs?: number;
+        localAs?: number;
+        password?: string;
+        enabled?: boolean;
+      };
+      // The FRR apply channel serializes the body as a FULL candidate —
+      // a form-only body REPLACES the whole BGP section and drops every
+      // other configured neighbor (independent witness:
+      // bgp-edit-preserve, REPORT finding 4: a two-neighbor config
+      // reduced to the edited one, then confirmed). The binding now
+      // reads the authoritative current FRR config first and merges the
+      // edited neighbor into it: a single edit never substitutes the
+      // section from defaults and never touches the stored policy or
+      // the non-BGP sections (OSPF/VRF/BFD/...).
+      type Neighbor = Record<string, unknown>;
+      type BGPSession = Record<string, unknown> & { neighbors?: Neighbor[] };
+      type FRRConfig = {
+        daemons?: string[];
+        bgp?: BGPSession[];
+      } & Record<string, unknown>;
+      const readCurrent = async (): Promise<FRRConfig | null> => {
+        const cur = await client.fetch<unknown>(
+          APIClient.ENDPOINTS.frr,
+          null,
+          {},
+        );
+        if (!cur.ok) return null;
+        // The status document carries the authoritative current config
+        // in the additive `config` field (the agent's transaction
+        // snapshot). A config WITHOUT a bgp section is still a real
+        // config (OSPF-only boxes): missing bgp reads as [] — the
+        // other sections survive every merge (independent witness:
+        // outputs/codex-handoff-22a35fe/bgp-operations.test.ts).
+        const doc = (cur.data ?? {}) as { config?: FRRConfig };
+        const cfg = doc.config;
+        if (!cfg) return null;
+        return cfg as FRRConfig;
+      };
+      // Merge the FORM fields over the stored neighbor: the form never
+      // sees protocol-specific fields the operator did not touch
+      // (interface, and any other stored attribute) — a rename must not
+      // reset them (independent witness: bgp-operations "renaming one
+      // peer preserves its existing interface").
+      const neighborFromForm = (storedNeighbor?: Neighbor): Neighbor => ({
+        ...(storedNeighbor ?? {}),
+        address: v.remoteAddr || "",
+        remoteAS: typeof v.remoteAs === "number" ? v.remoteAs : 64512,
+        ...(v.password ? { password: v.password } : {}),
+        description: v.displayName || "",
+        enabled: v.enabled ?? true,
+      });
+      // APPLY ONLY through the shared driver: the confirmation stays a
+      // deliberate operator step (see driveFRRApply above).
+      const driveTransaction = (body: Record<string, unknown>) =>
+        driveFRRApply(client, body);
+
+      if (mode === "delete") {
+        // Withdraw ONE neighbor from the EDITED section only: the same
+        // address may legitimately exist in another session, and a
+        // cross-section strip would withdraw a neighbor the operator
+        // did not select (independent witness: bgp-operations
+        // "withdraw keeps the neighbor of the same address in the
+        // other session"). The section selector is the form's display
+        // name, with the single-section fallback for one-section
+        // boxes.
+        if (!v.remoteAddr) {
+          return {
+            ok: false as const,
+            reason: "failed" as const,
+            message:
+              "BGP neighbor delete needs the neighbor address to withdraw exactly one session",
+          };
+        }
+        const stored = await readCurrent();
+        if (!stored) {
+          return {
+            ok: false as const,
+            reason: "failed" as const,
+            message:
+              "the current FRR config is unavailable — refusing to build a replacement candidate",
+          };
+        }
+        const sections = stored.bgp ?? [];
+        const target =
+          sections.find((s) => String(s["name"]) === (v.displayName || "")) ??
+          (sections.length === 1 ? sections[0] : undefined);
+        if (!target) {
+          return {
+            ok: false as const,
+            reason: "failed" as const,
+            message:
+              "the neighbor's session was not found in the current config",
+          };
+        }
+        const nextSections = sections.map((s) =>
+          s === target
+            ? {
+                ...s,
+                neighbors: (s.neighbors ?? []).filter(
+                  (n) => String(n["address"]) !== v.remoteAddr,
+                ),
+              }
+            : s,
+        );
+        return driveTransaction({
+          ...stored,
+          bgp: nextSections,
+          reason: "BGP neighbor withdraw",
+        });
+      }
+
+      const localAS = typeof v.localAs === "number" ? v.localAs : 64512;
+      // EVERY mode reads the authoritative config first: a create on an
+      // unreadable config would write a defaults-only candidate and
+      // erase the OSPF/VRF sections (independent witness:
+      // bgp-operations "create refuses when current configuration
+      // cannot be read").
+      const stored = await readCurrent();
+      if (!stored) {
+        return {
+          ok: false as const,
+          reason: "failed" as const,
+          message:
+            "the current FRR config is unavailable — refusing to build a replacement candidate",
+        };
+      }
+      const sections = stored.bgp ?? [];
+      const match =
+        sections.find((s) => String(s["name"]) === (v.displayName || "")) ??
+        (sections.length === 1 ? sections[0] : undefined) ??
+        sections.find((s) => Number(s["localAS"]) === localAS);
+      let session: BGPSession;
+      let body: Record<string, unknown>;
+      if (match) {
+        // Merge into the stored section: replace the neighbor by
+        // address (form fields over the stored record) or append.
+        // Everything else stays as stored — name, routerID,
+        // ipv4Unicast, ebgpPolicyNo, other neighbors.
+        const neighbors = [...(match.neighbors ?? [])];
+        const idx = neighbors.findIndex(
+          (n) => String(n["address"]) === (v.remoteAddr || ""),
+        );
+        if (idx >= 0) neighbors[idx] = neighborFromForm(neighbors[idx]);
+        else neighbors.push(neighborFromForm());
+        session = {
+          ...match,
+          localAS: Number(match["localAS"] ?? localAS),
+          neighbors,
+        };
+        body = {
+          ...stored,
+          bgp: [...sections.filter((s) => s !== match), session],
+          reason: "BGP peer editor apply",
+        };
+      } else {
+        // A first peer on an already-configured box (possibly
+        // OSPF-only): the stored non-BGP sections ride verbatim; the
+        // new section comes from the form (that IS the operator's
+        // create intent).
+        session = {
+          name: v.displayName || "bgp-peer",
+          localAS,
+          routerID: "",
+          ipv4Unicast: true,
+          ebgpPolicyNo: true,
+          neighbors: [neighborFromForm()],
+        };
+        body = {
+          ...stored,
+          bgp: [...sections, session],
+          reason: "BGP peer editor apply",
+        };
+      }
+      return driveTransaction(body);
+    },
+  },
 });
 
-/* — route.map — */
+// driveFRRApply: the shared two-step FRR transaction (apply → confirm)
+// for the routing-protocol editors. The channel serializes the body as
+// a FULL candidate — callers merge their edit into the authoritative
+// config BEFORE calling this.
+async function driveFRRApply(
+  client: APIClient,
+  body: Record<string, unknown>,
+): Promise<
+  | { ok: true; data: unknown; age: 0 }
+  | { ok: false; reason: "failed"; message: string; status?: number }
+> {
+  // APPLY ONLY: the confirmation stays a separate, deliberate operator
+  // action with an available Rollback and the timeout — the editor
+  // auto-confirming its own apply took the deliberate step away (live
+  // witness: bgp-operations "apply leaves the transaction for an
+  // explicit operator confirmation", REPORT finding 3). The returned
+  // transaction rides the page's pending/confirm/rollback affordances.
+  const apply = await client.fetch<unknown>(
+    APIClient.ENDPOINTS.frrApply,
+    null,
+    { method: "POST", body: body as unknown as Record<string, unknown> },
+  );
+  if (!apply.ok) {
+    return {
+      ok: false,
+      reason: "failed",
+      message: apply.message || "FRR apply refused",
+      status: apply.status,
+    };
+  }
+  const parsed = (apply.data ?? {}) as { transaction?: { id?: string } };
+  const tx = parsed.transaction?.id;
+  if (!tx) {
+    return {
+      ok: false,
+      reason: "failed",
+      message: "FRR apply returned no transaction id",
+    };
+  }
+  return { ok: true, data: { transaction: parsed.transaction }, age: 0 };
+}
+
+/* — route.map — P034 "Route Filters / Redistribution". The stanza now
+ * lives in the FRR domain model (frr.Config routeMaps) and commits
+ * through the FRR transactional channel like bgp.peer: the binding
+ * reads the authoritative current config and merges the edited stanza
+ * by (name, seq). The OLD state bound StaticRouteForm (a static-route
+ * form: destination/gateway) and sent route.map through the config
+ * compose, which the model refused — an editor promising edits that
+ * could never land (REPORT finding 6). */
+// The P034 rows are observer-backed: observed = {line, source} where
+// line is the rendered FRR stanza. The edit dialog must seed from the
+// PARSED line, not the raw observed payload (whose shape the form
+// fields do not share).
+function parseRouteMapLine(line: string): {
+  displayName: string;
+  action: string;
+  seq: number;
+  matchPrefixList: string;
+  set: string;
+} | null {
+  const m = /^route-map\s+(\S+)\s+(permit|deny)\s+(\d+)$/.exec(line.trim());
+  if (!m) return null;
+  return {
+    displayName: m[1],
+    action: m[2],
+    seq: Number(m[3]),
+    matchPrefixList: "",
+    set: "",
+  };
+}
+
 const routeMapBinding: KindBinding = bind({
   createTitle: (b) => b.intent.createRouteMap,
   editTitle: (b) => b.intent.editRouteMap,
   deleteTitle: (b) => b.intent.deleteRouteMap,
-  Form: StaticRouteForm,
+  Form: RouteMapForm,
   initial: {
-    destination: "",
-    gateway: "",
-    metric: 100,
-    iface: "lan",
-    enabled: true,
+    displayName: "",
+    action: "permit",
+    seq: 10,
+    matchPrefixList: "",
+    set: "",
   },
   intentForCreate: (v) => ({ objects: [{ kind: "route.map", desired: v }] }),
   intentForUpdate: (id, v, revision) => ({
@@ -374,12 +817,199 @@ const routeMapBinding: KindBinding = bind({
     objects: [{ kind: "route.map", id, desired: null, revision }],
   }),
   validate: (v) =>
-    typeof v.destination === "string" &&
-    v.destination.length > 0 &&
-    typeof v.gateway === "string" &&
-    v.gateway.length > 0,
-  help: "Route maps apply policy to routes installed by routing protocols. Edit through Safe Apply to keep the change atomic.",
+    typeof v.displayName === "string" &&
+    v.displayName.length > 0 &&
+    (v.action === "permit" || v.action === "deny") &&
+    typeof v.seq === "number" &&
+    v.seq >= 1 &&
+    v.seq <= 65535 &&
+    typeof v.matchPrefixList === "string" &&
+    v.matchPrefixList.length > 0,
+  help: "Route-map stanzas commit through the FRR transactional channel (apply → confirm); other stanzas and the rest of the routing config are preserved.",
+  direct: {
+    run: async (mode, id, value, client) => {
+      const v = value as {
+        displayName?: string;
+        action?: string;
+        seq?: number;
+        matchPrefixList?: string;
+        set?: string;
+      };
+      // The row id comes in TWO shapes: the editor's canonical
+      // "name/seq" AND the LinuxObjectsHost observer's shortHash —
+      // sha256("route-map <name> <action> <seq>"), first 16 hex (the
+      // readback rows carry it; REPORT finding 4: the editor parsed
+      // the hashed id as name/seq and every page-row edit answered
+      // "already exists"/"not found"). Both resolve the stored stanza.
+      const idName = id.includes("/") ? id.slice(0, id.indexOf("/")) : "";
+      const idSeq = id.includes("/")
+        ? Number(id.slice(id.indexOf("/") + 1))
+        : NaN;
+      const idIsHash = /^[0-9a-f]{16}$/.test(id);
+      const stanzaHash = async (
+        r: Record<string, unknown>,
+      ): Promise<string> => {
+        const line = `route-map ${String(r["name"])} ${String(r["action"])} ${Number(r["seq"])}`;
+        const raw = await crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(line),
+        );
+        return Array.from(new Uint8Array(raw))
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join("")
+          .slice(0, 16);
+      };
+      type RouteMap = Record<string, unknown>;
+      type FRRConfig = { daemons?: string[]; routeMaps?: RouteMap[] } & Record<
+        string,
+        unknown
+      >;
+      const cur = await client.fetch<unknown>(
+        APIClient.ENDPOINTS.frr,
+        null,
+        {},
+      );
+      if (!cur.ok) {
+        return {
+          ok: false as const,
+          reason: "failed" as const,
+          message:
+            "the current FRR config is unavailable — refusing to build a replacement candidate",
+        };
+      }
+      const doc = (cur.data ?? {}) as { config?: FRRConfig };
+      const stored = doc.config;
+      if (!stored) {
+        return {
+          ok: false as const,
+          reason: "failed" as const,
+          message:
+            "the current FRR config is unavailable — refusing to build a replacement candidate",
+        };
+      }
+      const stanzaFromForm = (storedStanza?: RouteMap): RouteMap => {
+        // The observer's header line carries no match/set clauses; on
+        // edit, blanks inherit the stored stanza so a seq/action change
+        // never silently strips the clauses (the P034 observer rows
+        // seed the form from the line only).
+        const base = storedStanza ?? {};
+        return {
+          name: v.displayName || String(base["name"] ?? ""),
+          action: v.action === "deny" ? "deny" : "permit",
+          seq: typeof v.seq === "number" ? v.seq : Number(base["seq"] ?? 10),
+          matchPrefixList:
+            v.matchPrefixList || String(base["matchPrefixList"] ?? ""),
+          ...(v.set
+            ? { set: v.set }
+            : { ...(base["set"] ? { set: String(base["set"]) } : {}) }),
+        };
+      };
+      const stanzas = [...(stored.routeMaps ?? [])];
+      let hashTarget: RouteMap | undefined;
+      if (idIsHash) {
+        for (const r of stanzas) {
+          if ((await stanzaHash(r)) === id) {
+            hashTarget = r;
+            break;
+          }
+        }
+        if (!hashTarget) {
+          return {
+            ok: false as const,
+            reason: "failed" as const,
+            message: "route-map stanza not found in the current config",
+          };
+        }
+      }
+      const matchStored = (r: RouteMap) =>
+        hashTarget != null
+          ? r === hashTarget
+          : idName !== "" &&
+            String(r["name"]) === idName &&
+            Number(r["seq"]) === idSeq;
+      const formName = v.displayName || "";
+      const formSeq = typeof v.seq === "number" ? v.seq : 10;
+      if (mode === "delete") {
+        const kept = stanzas.filter((r) => !matchStored(r));
+        if (kept.length === stanzas.length) {
+          return {
+            ok: false as const,
+            reason: "failed" as const,
+            message: "route-map stanza not found in the current config",
+          };
+        }
+        return driveFRRApply(client, {
+          ...stored,
+          routeMaps: kept,
+          reason: "route-map withdraw",
+        });
+      }
+      // create/edit: refuse a duplicate (name,seq) the form would collide
+      // with — unless it is exactly the stanza being edited.
+      const clash = stanzas.find(
+        (r) =>
+          String(r["name"]) === formName &&
+          Number(r["seq"]) === formSeq &&
+          !matchStored(r),
+      );
+      if (clash) {
+        return {
+          ok: false as const,
+          reason: "failed" as const,
+          message: `route-map ${formName}/${formSeq} already exists`,
+        };
+      }
+      const idx = stanzas.findIndex(matchStored);
+      if (idx >= 0) stanzas[idx] = stanzaFromForm(stanzas[idx]);
+      else stanzas.push(stanzaFromForm());
+      return driveFRRApply(client, {
+        ...stored,
+        routeMaps: stanzas,
+        reason: "route-map editor apply",
+      });
+    },
+  },
 });
+// The P034 rows are observer-backed: initial = {line, source} where
+// line is the FRR stanza header ("route-map NAME action SEQ"). The
+// generic EditForm would seed empty fields from that shape and an edit
+// would drop the stanza identity — parse the line into the form seed.
+routeMapBinding.EditForm = ({ initial, onChange }) => {
+  const raw = (initial ?? {}) as {
+    line?: string;
+    displayName?: string;
+    action?: string;
+    seq?: number;
+    matchPrefixList?: string;
+    set?: string;
+  };
+  // Two seed shapes: the stored stanza ({displayName, action, seq, ...})
+  // and the observer row ({line}). Stored fields win; the line is the
+  // parsed fallback.
+  const fromFields =
+    typeof raw.displayName === "string" && raw.displayName.length > 0
+      ? {
+          displayName: raw.displayName,
+          action: raw.action === "deny" ? "deny" : "permit",
+          seq: typeof raw.seq === "number" ? raw.seq : 10,
+          matchPrefixList: raw.matchPrefixList ?? "",
+          set: raw.set ?? "",
+        }
+      : null;
+  const parsed = parseRouteMapLine(String(raw.line ?? ""));
+  const seed = fromFields ??
+    parsed ?? {
+      displayName: "",
+      action: "permit",
+      seq: 10,
+      matchPrefixList: "",
+      set: "",
+    };
+  return createElement(RouteMapForm, {
+    initial: seed,
+    onChange: (next) => onChange(next),
+  });
+};
 
 /* — VLAN helper (network.interface kind with vlanId flag) — */
 const vlanBinding: KindBinding = bind({
@@ -433,10 +1063,11 @@ function AddressForm({
   onChange,
 }: {
   initial?: {
-    address: string;
-    prefix: number;
-    iface: string;
-    enabled: boolean;
+    address?: string;
+    prefix?: number;
+    iface?: string;
+    interface?: string;
+    enabled?: boolean;
   };
   onChange: (next: {
     address: string;
@@ -445,7 +1076,14 @@ function AddressForm({
     enabled: boolean;
   }) => void;
 }) {
-  const v = initial ?? { address: "", prefix: 24, iface: "lan", enabled: true };
+  // The stored row's desired carries `interface` (the lister's field
+  // name) — the form's field is iface (the F-16 mapping).
+  const v = {
+    address: initial?.address ?? "",
+    prefix: typeof initial?.prefix === "number" ? initial.prefix : 24,
+    iface: initial?.iface ?? initial?.interface ?? "lan",
+    enabled: initial?.enabled ?? true,
+  };
   return (
     <div className="v1-form-grid">
       <Field label="IPv4 address" required>
@@ -577,11 +1215,12 @@ function XrayUserForm({
   onChange,
 }: {
   initial?: {
-    displayName: string;
-    serverId: string;
-    used: number;
+    displayName?: string;
+    name?: string;
+    serverId?: string;
+    used?: number;
     quota?: number;
-    enabled: boolean;
+    enabled?: boolean;
   };
   onChange: (next: {
     displayName: string;
@@ -591,11 +1230,13 @@ function XrayUserForm({
     enabled: boolean;
   }) => void;
 }) {
-  const v = initial ?? {
-    displayName: "",
-    serverId: "",
-    used: 0,
-    enabled: true,
+  // The stored record carries `name` — the form's field is displayName
+  // (the F-16 mapping; a missing map showed an empty name on edit).
+  const v = {
+    displayName: initial?.displayName ?? initial?.name ?? "",
+    serverId: initial?.serverId ?? "",
+    used: typeof initial?.used === "number" ? initial.used : 0,
+    enabled: initial?.enabled ?? true,
   };
   return (
     <div className="v1-form-grid">
@@ -815,6 +1456,92 @@ const xrayUserBinding: KindBinding = bind({
     v.displayName.length > 0 &&
     typeof v.serverId === "string" &&
     v.serverId.length > 0,
+  // The backend is the dedicated /api/v1/xray surface (full CRUD);
+  // the config diff refused the kind. The edit PUT must carry the FULL
+  // user (the handler upserts the whole record and Validate refuses a
+  // body without the credential/UUID/password) — the stored record is
+  // fetched from the server-scoped listing and merged under the form
+  // changes.
+  direct: {
+    run: async (mode, id, value, client) => {
+      const v = value as {
+        displayName?: string;
+        name?: string;
+        serverId?: string;
+        email?: string;
+        enabled?: boolean;
+      };
+      if (mode === "delete") {
+        const r = await client.xrayDeleteUser(id);
+        return r.ok
+          ? { ok: true as const, data: r.data, age: 0 }
+          : {
+              ok: false as const,
+              reason: "failed" as const,
+              message: r.message ?? "xray user delete refused",
+              status: r.status,
+            };
+      }
+      // Resolve the stored record (the PUT upserts the whole user and
+      // Validate requires the credential/UUID/password fields the form
+      // never sees).
+      let stored: Record<string, unknown> | undefined;
+      if (v.serverId) {
+        const list = await client.fetchXrayUsers(v.serverId);
+        if (list.ok && Array.isArray(list.data)) {
+          stored = (
+            list.data as unknown as Array<Record<string, unknown>>
+          ).find((u) => String(u["id"]) === id);
+        }
+      }
+      const full = {
+        id,
+        serverId: v.serverId ?? String(stored?.["serverId"] ?? ""),
+        name: v.displayName ?? v.name ?? String(stored?.["name"] ?? ""),
+        email: v.email ?? String(stored?.["email"] ?? ""),
+        enabled: v.enabled ?? true,
+        // Credential fields ride only from the stored record — the form
+        // never carries them, and an omission would fail Validate.
+        ...(stored?.["uuid"] ? { uuid: stored["uuid"] } : {}),
+        ...(stored?.["password"] ? { password: stored["password"] } : {}),
+        ...(stored?.["credential"] ? { credential: stored["credential"] } : {}),
+        ...(stored?.["flow"] ? { flow: stored["flow"] } : {}),
+        ...(stored?.["expiresAt"] ? { expiresAt: stored["expiresAt"] } : {}),
+        ...(stored?.["tags"] ? { tags: stored["tags"] } : {}),
+      };
+      if (!full.serverId || !full.name) {
+        return {
+          ok: false as const,
+          reason: "failed" as const,
+          message: "xray user requires a server id and a name",
+        };
+      }
+      if (mode === "create") {
+        const created = {
+          ...full,
+          id: crypto.randomUUID().replaceAll("-", ""),
+        };
+        const r = await client.xrayCreateUser(created);
+        return r.ok
+          ? { ok: true as const, data: r.data, age: 0 }
+          : {
+              ok: false as const,
+              reason: "failed" as const,
+              message: r.message ?? "xray user create refused",
+              status: r.status,
+            };
+      }
+      const r = await client.xrayUpdateUser(id, full);
+      return r.ok
+        ? { ok: true as const, data: r.data, age: 0 }
+        : {
+            ok: false as const,
+            reason: "failed" as const,
+            message: r.message ?? `xray user update: HTTP ${r.status}`,
+            status: r.status,
+          };
+    },
+  },
 });
 
 const ospfAreaBinding: KindBinding = bind({
@@ -857,8 +1584,46 @@ const isisAreaBinding: KindBinding = bind({
     v.net.length > 0,
 });
 
+/* — dns.upstreams — full replacement list (managed by the P053 editor) — */
+const dnsUpstreamsBinding: KindBinding = bind({
+  createTitle: (b) => b.dnsEditor?.upstreamsTitle ?? "DNS upstreams",
+  editTitle: (b) => b.dnsEditor?.upstreamsTitle ?? "DNS upstreams",
+  deleteTitle: (b) => b.dnsEditor?.upstreamsTitle ?? "DNS upstreams",
+  Form: () => null,
+  initial: { upstreams: [] },
+  intentForCreate: (v) => ({
+    objects: [{ kind: "dns.upstreams", desired: v }],
+  }),
+  intentForUpdate: (id, v, revision) => ({
+    objects: [{ kind: "dns.upstreams", id, desired: v, revision }],
+  }),
+  intentForDelete: () => ({ objects: [] }),
+  validate: (v) =>
+    typeof v === "object" &&
+    v !== null &&
+    Array.isArray((v as { upstreams?: unknown }).upstreams),
+});
+
+/* — dns.policy — leak protection mode (managed by the P053 editor) — */
+const dnsPolicyBinding: KindBinding = bind({
+  createTitle: (b) => b.dnsEditor?.policyTitle ?? "DNS leak protection",
+  editTitle: (b) => b.dnsEditor?.policyTitle ?? "DNS leak protection",
+  deleteTitle: (b) => b.dnsEditor?.policyTitle ?? "DNS leak protection",
+  Form: () => null,
+  initial: { mode: "off" },
+  intentForCreate: (v) => ({ objects: [{ kind: "dns.policy", desired: v }] }),
+  intentForUpdate: (id, v, revision) => ({
+    objects: [{ kind: "dns.policy", id, desired: v, revision }],
+  }),
+  intentForDelete: () => ({ objects: [] }),
+  validate: (v) =>
+    typeof v === "object" &&
+    v !== null &&
+    ["off", "redirect"].includes((v as { mode?: unknown }).mode as string),
+});
+
 /* — Master registry — */
-const BINDINGS: Record<SupportedObjectKind, KindBinding | undefined> = {
+export const BINDINGS: Record<SupportedObjectKind, KindBinding | undefined> = {
   "network.interface": interfaceBinding,
   "network.address": addressBinding,
   "network.route": routeMapBinding,
@@ -873,6 +1638,8 @@ const BINDINGS: Record<SupportedObjectKind, KindBinding | undefined> = {
   "xray.subscription": undefined,
   "qos.class": qosClassBinding,
   "dns.zone": dnsZoneBinding,
+  "dns.upstreams": dnsUpstreamsBinding,
+  "dns.policy": dnsPolicyBinding,
   "dhcp.subnet": dhcpSubnetBinding,
   "bgp.peer": bgpPeerBinding,
   "ospf.area": ospfAreaBinding,

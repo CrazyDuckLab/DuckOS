@@ -1,8 +1,6 @@
 # Inside DuckOS
 
-DuckOS beta.2 is a local Linux control plane on Debian 13. The diagrams below
-show component relationships, not a claim that every catalog workflow is
-qualified. See [current evidence](qualification-beta2.md) and [limitations](beta-limitations.md).
+DuckOS runs on Debian 13. See [release notes](release-notes.md) for the tested configurations.
 
 ## One model, multiple entry points
 

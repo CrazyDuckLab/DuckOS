@@ -6,5 +6,5 @@ export GOCACHE="$ROOT/.cache/go-build"
 export GOMODCACHE="$ROOT/.cache/go-mod"
 export npm_config_cache="$ROOT/.cache/npm"
 cd "$ROOT"
-[[ $(go env GOVERSION) == go1.27.1 ]] || { printf '%s\n' 'Run bash scripts/bootstrap.sh: Go 1.27.1 required.' >&2; exit 1; }
+[[ $(go env GOVERSION) == go1.27.5 ]] || { printf '%s\n' 'Run bash scripts/bootstrap.sh: Go 1.27.5 required.' >&2; exit 1; }
 [[ $(node --version) == v24.20.0 ]] || { printf '%s\n' 'Run bash scripts/bootstrap.sh: Node 24.20.0 required.' >&2; exit 1; }

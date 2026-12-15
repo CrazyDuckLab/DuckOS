@@ -107,7 +107,14 @@ export function TextInput({
         setRaw(next);
         if (validator) {
           const r = validator(next);
-          onChange(r.ok ? String(r.value) : next, r.ok);
+          // Validators may return a normalized string (canonical host
+          // form) or a structured value (e.g. validateCidr's
+          // {address, prefix}). Only a STRING result can be fed back
+          // into a text input — String()-ing a structured value would
+          // deliver "[object Object]" to the form and silently kill
+          // every submit (witness: the DHCP scope Create form could
+          // never enable its Validate & apply button).
+          onChange(r.ok && typeof r.value === "string" ? r.value : next, r.ok);
         } else {
           onChange(next, true);
         }

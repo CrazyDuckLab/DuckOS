@@ -57,14 +57,14 @@ const STOP = new Set([
   "a",
 ]);
 
-/** Normalise an IP-ish string so users can paste "172.18.4.149/16". */
+/** Normalise an IP-ish string so users can paste "172.29.4.149/16". */
 function normalise(input: string): string {
   return input.trim().toLowerCase();
 }
 
 /** Loose IPv4 matcher. */
 function isIPv4ish(input: string): boolean {
-  // accepts "172", "172.18", "172.18.4", "172.18.4.149", "172.18.4.149/16"
+  // accepts "172", "172.29", "172.29.4", "172.29.4.149", "172.29.4.149/16"
   return /^[\d.]+(\/\d+)?$/.test(input);
 }
 
@@ -197,7 +197,7 @@ export function searchObjects(
   }
 
   // IPv4 / IPv6 short-form: match prefix-starts-with across all
-  // addresses / MACs / interface names so "172.18" finds eth0.
+  // addresses / MACs / interface names so "172.29" finds eth0.
   if (isIPv4ish(q) || isIPv6ish(q) || /^[0-9a-f.]+$/.test(q)) {
     for (const hit of universe) {
       const id = hit.id.toLowerCase();

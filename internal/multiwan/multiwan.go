@@ -24,7 +24,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net/netip"
 	"regexp"
 	"sort"
 	"strings"
@@ -57,6 +59,10 @@ func jsonNewDecoder(data []byte) *json.Decoder {
 var _ = io.EOF
 
 const SchemaVersion = "1"
+
+// ErrTopologyInvalid marks a topology that failed validation. The
+// typed error lets IPC layers map it to a 422 without string matching.
+var ErrTopologyInvalid = errors.New("multiwan: topology invalid")
 
 // Hard caps. A DuckOS V1 install with Multi-WAN never
 // exceeds a handful of route groups. The bound is policy,
@@ -116,9 +122,13 @@ func isValidMethod(m HealthMethod) bool {
 type Member struct {
 	ID          string `json:"id"`
 	InterfaceID string `json:"interfaceId"`
-	Weight      int    `json:"weight"`
-	Health      string `json:"health,omitempty"`
-	Reason      string `json:"reason,omitempty"`
+	// Gateway is the member's default gateway in its private policy
+	// table. Empty programs an on-link device default (DHCP/PPP
+	// point-to-point uplinks).
+	Gateway string `json:"gateway,omitempty"`
+	Weight  int    `json:"weight"`
+	Health  string `json:"health,omitempty"`
+	Reason  string `json:"reason,omitempty"`
 }
 
 // Probe is one health probe. The target is a host or URL
@@ -126,9 +136,22 @@ type Member struct {
 // interval declared in the group; members inherit the
 // group's probe set.
 type Probe struct {
-	Target  string        `json:"target"`
-	Method  HealthMethod  `json:"method"`
-	Timeout time.Duration `json:"timeout"`
+	Target string `json:"target"`
+	// Member optionally binds the probe to one member. An
+	// empty Member keeps the historical group-wide semantics:
+	// a healthy result marks every member healthy. A bound
+	// probe contributes to its member's health only, which is
+	// what makes real failover decisions possible when members
+	// reach the same target over different uplinks.
+	Member string `json:"member,omitempty"`
+	// Interface pins the probe transport to one Linux interface
+	// (ping -I). The host materialises it from the bound member
+	// when the operator does not set it; a probe bound to a member
+	// without a resolvable interface stays refused — group-wide
+	// reachability is never proof of one uplink.
+	Interface string        `json:"interface,omitempty"`
+	Method    HealthMethod  `json:"method"`
+	Timeout   time.Duration `json:"timeout"`
 }
 
 // Group is the canonical multi-WAN route group. The Group
@@ -145,6 +168,12 @@ type Group struct {
 	Table         int           `json:"table"`
 	Primary       string        `json:"primary,omitempty"`
 	LastSelection string        `json:"lastSelection,omitempty"`
+	// Selector is the traffic-binding source CIDR: when set, the
+	// applier installs `ip rule from <selector> lookup <table>` at
+	// the deterministic managed priority, so the group's selection
+	// actually steers that traffic. Empty means the table is
+	// referenced only by explicit consumers.
+	Selector string `json:"selector,omitempty"`
 }
 
 // Valid enforces the per-group contract.
@@ -178,6 +207,11 @@ func (g Group) Valid() error {
 		if !idPattern.MatchString(m.InterfaceID) {
 			return errors.New("multiwan: member interfaceId is not canonical")
 		}
+		if m.Gateway != "" {
+			if _, err := netip.ParseAddr(m.Gateway); err != nil {
+				return errors.New("multiwan: member gateway is not an address")
+			}
+		}
 		if ifaceIDs[m.InterfaceID] {
 			return errors.New("multiwan: duplicate member interfaceId")
 		}
@@ -200,12 +234,18 @@ func (g Group) Valid() error {
 		if p.Timeout <= 0 || p.Timeout > MaxProbeTimeout {
 			return errors.New("multiwan: probe timeout out of bounds")
 		}
+		if p.Member != "" && !ids[p.Member] {
+			return errors.New("multiwan: probe binds an unknown member")
+		}
 	}
 	if g.Interval < MinProbeInterval || g.Interval > MaxProbeInterval {
 		return errors.New("multiwan: interval out of bounds")
 	}
-	if g.Table < 0 || g.Table > 252 {
-		return errors.New("multiwan: routing table id out of bounds")
+	if g.Table < MinTable || g.Table > MaxTable {
+		return fmt.Errorf("multiwan: routing table id outside the owned private range %d-%d", MinTable, MaxTable)
+	}
+	if g.Selector != "" && !selectorPattern.MatchString(g.Selector) {
+		return errors.New("multiwan: selector is not a canonical source CIDR")
 	}
 	if g.Primary != "" {
 		if !idPattern.MatchString(g.Primary) {
@@ -219,6 +259,16 @@ func (g Group) Valid() error {
 }
 
 var idPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,47}$`)
+
+// selectorPattern bounds the traffic-binding source CIDR.
+var selectorPattern = regexp.MustCompile(`^\d{1,3}(\.\d{1,3}){3}/\d{1,2}$`)
+
+// Table bounds mirrored from the scoped route launcher protocol
+// (ADR-0012 private policy-table range).
+const (
+	MinTable = 10000
+	MaxTable = 10999
+)
 
 // Topology is the multi-WAN plan the Agent applies. The
 // topology is sorted by group id so a serialised form is
@@ -263,6 +313,7 @@ func Build(groups []Group, now time.Time) (Topology, error) {
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
+	groups = cloneTopology(Topology{Groups: groups}).Groups
 	sort.Slice(groups, func(i, j int) bool { return groups[i].ID < groups[j].ID })
 	t := Topology{SchemaVersion: SchemaVersion, Groups: groups, GeneratedAt: now.Unix()}
 	if err := t.Valid(); err != nil {
@@ -275,12 +326,30 @@ func Build(groups []Group, now time.Time) (Topology, error) {
 // returns. A failed probe is reported with a non-zero RTT
 // and an Error string; the evaluator never sees a payload.
 type ProbeResult struct {
-	Target string
+	GroupID string
+	Target  string
+	// Member mirrors the bound Probe.Member (empty for
+	// group-wide probes).
+	Member string
 	Method HealthMethod
 	RTTUS  int64
 	OK     bool
 	Error  string
 	At     time.Time
+}
+
+// probeKey is the results-map key for a probe. Group-wide probes
+// key on the target; member-bound probes key on the member plus
+// target so two members probing the same address over different
+// uplinks do not overwrite each other.
+func probeKey(r ProbeResult) string {
+	if r.GroupID != "" {
+		return r.GroupID + "/" + r.Member + "/" + r.Target + "/" + string(r.Method)
+	}
+	if r.Member == "" {
+		return r.Target
+	}
+	return r.Member + "/" + r.Target
 }
 
 // ProbeRunner is the contract a probe implementation must
@@ -297,10 +366,37 @@ type ProbeRunner interface {
 // mutex and the evaluation itself is read-only against the
 // topology.
 type Evaluator struct {
-	mu       sync.Mutex
-	topology Topology
-	results  map[string]ProbeResult // last per-probe result
-	selects  map[string]Selection   // last per-group selection
+	generation uint64
+	mu         sync.Mutex
+	topology   Topology
+	results    map[string]ProbeResult // last per-probe result
+	selects    map[string]Selection   // last per-group selection
+	// quality is the bounded rolling window per member (member →
+	// ring of recent outcomes) for loss/RTT telemetry.
+	quality map[string]*memberQualityRing
+}
+
+// qualityWindow bounds the rolling per-member observation window.
+const qualityWindow = 16
+
+// memberQualityRing is a fixed-size ring of recent outcomes with the
+// latest successful RTT kept alongside.
+type memberQualityRing struct {
+	outcomes  [qualityWindow]bool // true = success
+	lastRTTUS int64               // latest success, 0 = none
+	size      int
+	next      int
+}
+
+func (r *memberQualityRing) record(ok bool, rttUS int64) {
+	r.outcomes[r.next] = ok
+	if ok && rttUS > 0 {
+		r.lastRTTUS = rttUS
+	}
+	r.next = (r.next + 1) % qualityWindow
+	if r.size < qualityWindow {
+		r.size++
+	}
 }
 
 // Selection is the canonical per-group failover output. A
@@ -318,14 +414,21 @@ type Selection struct {
 // NewEvaluator builds an Evaluator from a topology. The
 // caller must have already called Build so the topology is
 // validated.
+// NewIdleEvaluator admits the explicit first-run state without fabricating a
+// WAN group. A configured topology still goes through NewEvaluator/Valid.
+func NewIdleEvaluator() *Evaluator {
+	return &Evaluator{topology: Topology{SchemaVersion: SchemaVersion}, results: map[string]ProbeResult{}, selects: map[string]Selection{}}
+}
+
 func NewEvaluator(t Topology) (*Evaluator, error) {
 	if err := t.Valid(); err != nil {
 		return nil, err
 	}
 	return &Evaluator{
-		topology: t,
-		results:  map[string]ProbeResult{},
-		selects:  map[string]Selection{},
+		topology:   cloneTopology(t),
+		generation: 1,
+		results:    map[string]ProbeResult{},
+		selects:    map[string]Selection{},
 	}, nil
 }
 
@@ -333,8 +436,7 @@ func NewEvaluator(t Topology) (*Evaluator, error) {
 func (e *Evaluator) Topology() Topology {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	out := Topology{SchemaVersion: e.topology.SchemaVersion, Groups: append([]Group(nil), e.topology.Groups...), GeneratedAt: e.topology.GeneratedAt}
-	return out
+	return cloneTopology(e.topology)
 }
 
 // UpdateTopology atomically replaces the topology. The
@@ -346,7 +448,10 @@ func (e *Evaluator) UpdateTopology(t Topology) error {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.topology = t
+	e.topology = cloneTopology(t)
+	e.generation++
+	e.results = map[string]ProbeResult{}
+	e.selects = map[string]Selection{}
 	return nil
 }
 
@@ -369,18 +474,27 @@ func (e *Evaluator) UpdateTopology(t Topology) error {
 func (e *Evaluator) Select(results map[string]ProbeResult) map[string]Selection {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.selectLocked(results)
+}
+func (e *Evaluator) selectLocked(results map[string]ProbeResult) map[string]Selection {
 	out := map[string]Selection{}
 	now := time.Now().UTC()
 	for _, g := range e.topology.Groups {
 		// Filter to members with at least one healthy probe
-		// inside the group's interval window.
+		// inside the group's interval window. A group-wide
+		// probe (empty Member) marks every member healthy; a
+		// member-bound probe marks only its member.
 		healthy := map[string]bool{}
 		for _, p := range g.Probes {
-			r, ok := results[p.Target]
+			r, ok := e.resultForGroup(g, p, results)
 			if !ok || !r.OK {
 				continue
 			}
-			if now.Sub(r.At) > g.Interval+time.Second {
+			if r.At.IsZero() || r.At.After(now.Add(time.Second)) || now.Sub(r.At) > g.Interval+time.Second {
+				continue
+			}
+			if p.Member != "" {
+				healthy[p.Member] = true
 				continue
 			}
 			for _, m := range g.Members {
@@ -496,27 +610,78 @@ func degraded(g Group, now time.Time) Selection {
 // RecordProbe stores a probe result and returns the
 // resulting per-group Selection. The method is the canonical
 // write path the Agent uses after a probe round.
-func (e *Evaluator) RecordProbe(r ProbeResult) map[string]Selection {
+func (e *Evaluator) RecordProbe(r ProbeResult) map[string]Selection { return e.recordProbe(r, 0) }
+func (e *Evaluator) recordProbe(r ProbeResult, generation uint64) map[string]Selection {
 	e.mu.Lock()
+	defer e.mu.Unlock()
+	if generation != 0 && generation != e.generation {
+		return copySelections(e.selects)
+	}
+	if r.GroupID == "" && len(e.topology.Groups) == 1 {
+		r.GroupID = e.topology.Groups[0].ID
+	}
+	valid := false
+	for _, g := range e.topology.Groups {
+		if g.ID != r.GroupID {
+			continue
+		}
+		for _, p := range g.Probes {
+			if p.Target == r.Target && p.Member == r.Member && (r.Method == "" || r.Method == p.Method) {
+				r.Method = p.Method
+				valid = true
+				break
+			}
+		}
+	}
+	if !valid {
+		return copySelections(e.selects)
+	}
 	if e.results == nil {
 		e.results = map[string]ProbeResult{}
 	}
-	e.results[r.Target] = r
-	results := map[string]ProbeResult{}
-	for k, v := range e.results {
-		results[k] = v
+	e.results[probeKey(r)] = r
+	if r.Member != "" {
+		if e.quality == nil {
+			e.quality = map[string]*memberQualityRing{}
+		}
+		ring, ok := e.quality[r.Member]
+		if !ok {
+			ring = &memberQualityRing{}
+			e.quality[r.Member] = ring
+		}
+		ring.record(r.OK, r.RTTUS)
 	}
-	e.mu.Unlock()
-	selections := e.Select(results)
+	e.selects = e.selectLocked(e.results)
+	return copySelections(e.selects)
+}
+func copySelections(in map[string]Selection) map[string]Selection {
+	out := map[string]Selection{}
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+func cloneTopology(t Topology) Topology {
+	t.Groups = append([]Group(nil), t.Groups...)
+	for i := range t.Groups {
+		t.Groups[i].Members = append([]Member(nil), t.Groups[i].Members...)
+		t.Groups[i].Probes = append([]Probe(nil), t.Groups[i].Probes...)
+	}
+	return t
+}
+func (e *Evaluator) snapshot() (Topology, uint64) {
 	e.mu.Lock()
-	if e.selects == nil {
-		e.selects = map[string]Selection{}
+	defer e.mu.Unlock()
+	return cloneTopology(e.topology), e.generation
+}
+func (e *Evaluator) resultForGroup(g Group, p Probe, results map[string]ProbeResult) (ProbeResult, bool) {
+	r, ok := results[probeKey(ProbeResult{GroupID: g.ID, Target: p.Target, Member: p.Member, Method: p.Method})]
+	// Preserve the original single-group pure Select API. Unscoped evidence
+	// must never authorize multiple groups that happen to share probe targets.
+	if !ok && len(e.topology.Groups) == 1 {
+		r, ok = results[probeKey(ProbeResult{Target: p.Target, Member: p.Member})]
 	}
-	for gid, sel := range selections {
-		e.selects[gid] = sel
-	}
-	e.mu.Unlock()
-	return selections
+	return r, ok
 }
 
 // LastSelections returns a copy of the most recent per-group
@@ -527,6 +692,74 @@ func (e *Evaluator) LastSelections() map[string]Selection {
 	out := map[string]Selection{}
 	for k, v := range e.selects {
 		out[k] = v
+	}
+	return out
+}
+
+// ProbeQuality is the rolling per-member measurement derived from
+// recorded probe results: loss percentage over the observation
+// window and the latest successful RTT. The window is the bounded
+// evaluator result retention — no synthetic telemetry, only real
+// recorded probes.
+type ProbeQuality struct {
+	// Probes counts recorded results inside the window.
+	Probes int `json:"probes"`
+	// Failures counts failed results.
+	Failures int `json:"failures"`
+	// LossPercent is Failures*100/Probes, 0 with no samples.
+	LossPercent int `json:"lossPercent"`
+	// RTTUS is the latest successful round trip in microseconds;
+	// 0 when no success exists.
+	RTTUS int64 `json:"rttUs,omitempty"`
+}
+
+// ProbeQuality returns the rolling per-member measurement. A member
+// with no recorded probes is absent, never fabricated.
+func (e *Evaluator) ProbeQuality() map[string]ProbeQuality {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := map[string]ProbeQuality{}
+	for _, g := range e.topology.Groups {
+		for _, p := range g.Probes {
+			if p.Member == "" {
+				continue
+			}
+			ring := e.quality[p.Member]
+			if ring == nil || ring.size == 0 {
+				continue
+			}
+			q := ProbeQuality{Probes: ring.size}
+			for i := 0; i < ring.size; i++ {
+				if !ring.outcomes[i] {
+					q.Failures++
+				}
+			}
+			q.LossPercent = q.Failures * 100 / q.Probes
+			q.RTTUS = ring.lastRTTUS
+			out[p.Member] = q
+		}
+	}
+	return out
+}
+
+// LastProbeRTT returns the latest successful per-member round trip
+// (member id → microseconds) from the recorded probe results. A
+// member with no recorded success is absent, never fabricated.
+func (e *Evaluator) LastProbeRTT() map[string]int64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := map[string]int64{}
+	for _, g := range e.topology.Groups {
+		for _, p := range g.Probes {
+			if p.Member == "" {
+				continue
+			}
+			r, ok := e.resultForGroup(g, p, e.results)
+			if !ok || !r.OK || r.RTTUS <= 0 {
+				continue
+			}
+			out[p.Member] = r.RTTUS
+		}
 	}
 	return out
 }
@@ -545,14 +778,17 @@ func (e *Evaluator) MemberHealth() map[string]string {
 		up := map[string]int{}
 		down := map[string]int{}
 		for _, p := range g.Probes {
-			r, ok := e.results[p.Target]
+			r, ok := e.resultForGroup(g, p, e.results)
 			if !ok {
 				continue
 			}
-			if now.Sub(r.At) > g.Interval+time.Second {
+			if r.At.IsZero() || r.At.After(now.Add(time.Second)) || now.Sub(r.At) > g.Interval+time.Second {
 				continue
 			}
 			for _, m := range g.Members {
+				if p.Member != "" && p.Member != m.ID {
+					continue
+				}
 				if r.OK {
 					up[m.ID]++
 				} else {

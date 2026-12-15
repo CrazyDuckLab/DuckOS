@@ -164,6 +164,13 @@ var cidrKinds = map[string]*regexp.Regexp{
 	"network.firewall.zone":    cidrIDPattern,
 	"network.nat.rule":         cidrIDPattern,
 	"network.dhcp.reservation": cidrIDPattern,
+	// dhcp.subnet rows are intent-addressable: the object id IS the
+	// subnet selector the compose consumes (the delete path resolves
+	// the scope by subnet), so the RBAC overlay must validate the
+	// CIDR-shaped id instead of redacting it
+	// (live witness: "rbac_redacted dhcp.subnet:198.51.200.0/24" hid
+	// every committed scope from the scopes page).
+	"dhcp.subnet": cidrIDPattern,
 }
 
 // idPatternForKind returns the regex that governs the id

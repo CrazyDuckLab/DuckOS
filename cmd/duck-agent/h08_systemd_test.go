@@ -29,6 +29,9 @@ import (
 )
 
 func TestH08PublicSystemdSupervisor(t *testing.T) {
+	if os.Getenv("DUCKOS_DISPOSABLE_SYSTEMD") != "1" {
+		t.Skip("requires an explicitly qualified disposable systemd VM; network namespaces alone cannot qualify installed services")
+	}
 	if !remediationIsolatedNetwork(t) {
 		return
 	}

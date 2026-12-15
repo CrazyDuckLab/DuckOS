@@ -95,7 +95,13 @@ type ipLinkEntry struct {
 	OperState string `json:"operstate"`
 	Address   string `json:"address"`
 	MTU       int    `json:"mtu"`
-	LinkType  string `json:"linkinfo,omitempty"`
+	// `ip -j -d -p link` emits linkinfo as an OBJECT for kinds with
+	// detail data (veth, bridge, vlan, ...) and as absent/string for
+	// plain links. A string-typed field failed the whole snapshot and
+	// refused every config apply on hosts carrying any such link
+	// (two-VM witness: a lab client veth in the default namespace broke
+	// the management evidence collection). Tolerate both shapes.
+	LinkType json.RawMessage `json:"linkinfo,omitempty"`
 }
 
 type ipLinkInfo struct {

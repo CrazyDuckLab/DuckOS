@@ -30,7 +30,7 @@ func baselineConfig() Config {
 	return Config{
 		Version: 1,
 		Interfaces: []Interface{
-			ethLink("eth0", "eth0", "172.18.4.149/16"),
+			ethLink("eth0", "eth0", "172.29.4.149/16"),
 			ethLink("eth1", "eth1", "10.77.10.2/24"),
 			ethLink("eth2", "eth2", "10.77.20.2/24"),
 		},
@@ -135,7 +135,7 @@ func TestScopeIsolation_ExternallyManagedMutationRejected(t *testing.T) {
 	n := baselineConfig()
 	for i := range n.Interfaces {
 		if n.Interfaces[i].ID == "eth0" {
-			n.Interfaces[i].Addresses = []string{"172.18.4.150/16"}
+			n.Interfaces[i].Addresses = []string{"172.29.4.150/16"}
 		}
 	}
 	e := enrollmentFor(t, "eth0")
@@ -195,7 +195,7 @@ func TestScopeIsolation_MultipleUnrelatedInterfacesStayOutOfScope(t *testing.T) 
 	b := Config{
 		Version: 1,
 		Interfaces: []Interface{
-			ethLink("eth0", "eth0", "172.18.4.149/16"),
+			ethLink("eth0", "eth0", "172.29.4.149/16"),
 			ethLink("eth1", "eth1", "10.77.10.2/24"),
 			ethLink("eth2", "eth2", "10.77.20.2/24"),
 			ethLink("eth3", "eth3", "10.77.30.2/24"),

@@ -45,7 +45,7 @@ func fullAgent(t *testing.T) *Handler {
 	h := NewHandler(&observeStub{})
 	h.EnableDoctor(&doctorHostStub{})
 	h.EnableTopology(&topologyHostStub{g: topology.NewBuilder(1).Snapshot()})
-	mwTopo, _ := multiwan.Build([]multiwan.Group{{ID: "wan-group", Name: "primary", Strategy: multiwan.StrategyActiveBackup, Members: []multiwan.Member{{ID: "wan-1", InterfaceID: "if-wan-1", Weight: 10}}, Probes: []multiwan.Probe{{Target: "1.1.1.1", Method: multiwan.HealthMethodICMP, Timeout: time.Second}}, Interval: 5 * time.Second, Table: 200}}, time.Unix(1, 0))
+	mwTopo, _ := multiwan.Build([]multiwan.Group{{ID: "wan-group", Name: "primary", Strategy: multiwan.StrategyActiveBackup, Members: []multiwan.Member{{ID: "wan-1", InterfaceID: "if-wan-1", Weight: 10}}, Probes: []multiwan.Probe{{Target: "1.1.1.1", Method: multiwan.HealthMethodICMP, Timeout: time.Second}}, Interval: 5 * time.Second, Table: 10100}}, time.Unix(1, 0))
 	mwHost, err := NewMultiWANHost(mwTopo)
 	if err != nil {
 		t.Fatalf("multiwan host: %v", err)
@@ -59,6 +59,7 @@ func fullAgent(t *testing.T) *Handler {
 		t.Fatalf("qos host: %v", err)
 	}
 	h.EnableQoS(qosHost)
+	h.EnableQoSAccess(qosTestAccess{})
 	upsTopo, _ := ups.Build([]ups.Device{{ID: "ups-1", Name: "Office UPS", Driver: "usbhid-ups", Port: "auto"}}, time.Unix(1, 0))
 	upsHost, err := NewUPSHostWithState(upsTopo, func() *ups.Runner {
 		return ups.NewRunner(&upsNoopExecutor{})
@@ -176,6 +177,11 @@ func TestAllSubsystemsWired(t *testing.T) {
 			} else {
 				r = httptest.NewRequest(tc.method, tc.path, nil)
 			}
+			// The QoS surface re-authorizes the forwarded identity at the
+			// agent boundary, so its IPC calls carry the bearer token.
+			if tc.path == QoSPath {
+				r.Header.Set("Authorization", "Bearer forwarded-qos-token")
+			}
 			w := httptest.NewRecorder()
 			srv.ServeHTTP(w, r)
 			if w.Code != tc.code {
@@ -215,6 +221,9 @@ func TestConcurrencyCapUnderLoad(t *testing.T) {
 	for i := 0; i < 32; i++ {
 		path := cases[i%len(cases)]
 		r := httptest.NewRequest("GET", path, nil)
+		if path == QoSPath {
+			r.Header.Set("Authorization", "Bearer forwarded-qos-token")
+		}
 		w := httptest.NewRecorder()
 		srv.ServeHTTP(w, r)
 		if w.Code == 503 && strings.Contains(w.Body.String(), "agent_busy") {
@@ -247,8 +256,9 @@ func TestQOSApplyRollbackRoundTrip(t *testing.T) {
 		t.Fatalf("render: %v", err)
 	}
 	raw, _ := qos.PlanJSON(p)
-	// apply
+	// apply (the forwarded identity rides the same channel the Engine uses)
 	r := httptest.NewRequest("POST", QoSApplyPath, bytes.NewReader(raw))
+	r.Header.Set("Authorization", "Bearer forwarded-qos-token")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, r)
 	if w.Code != 200 {
@@ -263,6 +273,7 @@ func TestQOSApplyRollbackRoundTrip(t *testing.T) {
 	}
 	// rollback
 	r = httptest.NewRequest("POST", QoSRollbackPath, nil)
+	r.Header.Set("Authorization", "Bearer forwarded-qos-token")
 	w = httptest.NewRecorder()
 	srv.ServeHTTP(w, r)
 	if w.Code != 200 {

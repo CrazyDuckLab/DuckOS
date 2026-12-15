@@ -117,24 +117,42 @@ describe("intent builders — create / update / delete", () => {
     expect(intent.objects?.[0]?.desired).toBeNull();
   });
 
-  it("route map validate rejects empty destination", () => {
+  it("route map validate rejects an empty name or match and a bad action", () => {
     const b = bindingForKind("route.map")!;
     expect(
       b.validate({
-        destination: "",
-        gateway: "10.0.0.1",
-        metric: 100,
-        iface: "lan",
-        enabled: true,
+        displayName: "",
+        action: "permit",
+        seq: 10,
+        matchPrefixList: "lan-out",
+        set: "",
       }),
     ).toBe(false);
     expect(
       b.validate({
-        destination: "10.0.0.0/24",
-        gateway: "10.0.0.1",
-        metric: 100,
-        iface: "lan",
-        enabled: true,
+        displayName: "export-edge",
+        action: "forward",
+        seq: 10,
+        matchPrefixList: "lan-out",
+        set: "",
+      }),
+    ).toBe(false);
+    expect(
+      b.validate({
+        displayName: "export-edge",
+        action: "permit",
+        seq: 10,
+        matchPrefixList: "",
+        set: "",
+      }),
+    ).toBe(false);
+    expect(
+      b.validate({
+        displayName: "export-edge",
+        action: "permit",
+        seq: 10,
+        matchPrefixList: "lan-out",
+        set: "localpref 150",
       }),
     ).toBe(true);
   });

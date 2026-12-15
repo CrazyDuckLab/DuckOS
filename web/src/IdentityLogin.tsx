@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { DuckMark, Icon } from "./icons";
+import { BrandMark, Icon } from "./icons";
 import { LOCALES, type Locale } from "./i18n/messages";
 
 // PreAuthSettings: a small language + theme selector that
@@ -205,7 +205,7 @@ export function IdentityLogin({
     <div className="login-page">
       <div className="login-top">
         <div className="brand">
-          <DuckMark />
+          <BrandMark />
           <span>
             DuckOS<small>YOUR NETWORK. CLEARLY.</small>
           </span>

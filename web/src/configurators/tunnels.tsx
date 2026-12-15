@@ -8,7 +8,7 @@
  * through the dashboard — they live only in the VaultExport
  * contract.
  */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { APIClient, type FetchResult } from "../api/client";
 import type {
   WireguardServerView,
@@ -165,18 +165,94 @@ export function WireguardPeersPage({
   const [result, setResult] = useState<FetchResult<WireguardPeerView[]> | null>(
     null,
   );
+  const [servers, setServers] = useState<FetchResult<
+    WireguardServerView[]
+  > | null>(null);
   const [query, setQuery] = useState("");
+  const [busy, setBusy] = useState("");
+  const [note, setNote] = useState<{
+    tone: "ok" | "warn" | "bad";
+    text: string;
+  } | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [form, setForm] = useState({
+    serverId: "",
+    displayName: "",
+    publicKey: "",
+    allowedIPs: "10.66.66.2/32",
+    endpoint: "",
+    persistentKeepalive: 25,
+    intent: "full-tunnel",
+    enabled: true,
+  });
   const { state, dispatch } = usePrefs();
   const selectedKey =
     state.inspectorObject && state.inspectorObject.pageId === page.id
       ? state.inspectorObject.ref
       : null;
+
+  const load = useCallback(
+    async (ctl: AbortController) => {
+      // Server-scoped listing: the WG catalog pins peers to a server,
+      // so a global peer list does not exist.
+      const srv = await client.fetchWireguardServers({ signal: ctl.signal });
+      setServers(srv);
+      if (!srv.ok) {
+        setResult({
+          ok: false,
+          reason: srv.reason,
+          message: srv.message,
+          status: srv.status,
+        });
+        return;
+      }
+      const serverList = srv.data as WireguardServerView[];
+      const all: WireguardPeerView[] = [];
+      let failure: string | null = null;
+      for (const server of serverList) {
+        const pr = await client.fetch(
+          `${APIClient.ENDPOINTS.wireguardPeers}?server=${encodeURIComponent(server.ref.id)}`,
+          null,
+          { signal: ctl.signal },
+        );
+        if (pr.ok && Array.isArray(pr.data)) {
+          all.push(...(pr.data as WireguardPeerView[]));
+        } else if (!pr.ok && pr.reason !== "missing") {
+          failure = pr.message ?? "peer listing failed";
+        }
+      }
+      if (failure && all.length === 0) {
+        setResult({
+          ok: false,
+          reason: "failed",
+          message: failure,
+          status: 503,
+        });
+        return;
+      }
+      setResult({ ok: true, age: 0, data: all });
+    },
+    [client],
+  );
+
   useEffect(() => {
     const ctl = new AbortController();
-    client.fetchWireguardPeers({ signal: ctl.signal }).then(setResult);
+    void load(ctl);
     return () => ctl.abort();
-  }, [client]);
-  if (!result)
+  }, [load]);
+
+  const publicKeyValid = (k: string) =>
+    /^[A-Za-z0-9+/]{42}[A-Za-z0-9+/=]$/.test(k.trim());
+
+  const formValid =
+    form.serverId.length > 0 &&
+    /^[a-z0-9][a-z0-9._-]{0,47}$/.test(form.displayName) &&
+    publicKeyValid(form.publicKey) &&
+    form.allowedIPs
+      .split(",")
+      .every((p) => /^(\d{1,3}\.\d{1,3}){3}\/\d{1,2}$/.test(p.trim()));
+
+  if (!result || !servers)
     return (
       <PageFrame page={page} bundle={bundle}>
         <StatePanel state="loading" />
@@ -193,14 +269,85 @@ export function WireguardPeersPage({
     );
 
   const peers = result.data;
+  const serverList = (servers.ok ? servers.data : []) as WireguardServerView[];
   const filtered = peers.filter((p) => {
     if (!query) return true;
     return `${p.displayName} ${p.publicKeyDigest}`
       .toLowerCase()
       .includes(query.toLowerCase());
   });
+
+  const createPeer = async () => {
+    setBusy("create");
+    setNote(null);
+    const payload = {
+      id: crypto.randomUUID().replace(/-/g, ""),
+      serverId: form.serverId,
+      name: form.displayName,
+      publicKey: form.publicKey.trim(),
+      allowedIPs: form.allowedIPs
+        .split(",")
+        .map((p) => p.trim())
+        .filter(Boolean),
+      endpoint: form.endpoint.trim(),
+      persistentKeepalive: form.persistentKeepalive,
+      intent: form.intent,
+      enabled: form.enabled,
+    };
+    const res = await client.wireguardCreatePeer(payload);
+    setBusy("");
+    if (res.ok) {
+      setCreating(false);
+      setNote({
+        tone: "ok",
+        text: "Peer created and applied to the runtime.",
+      });
+    } else {
+      const body = ((res as { data?: unknown }).data ?? {}) as {
+        message?: string;
+      };
+      setNote({
+        tone: "bad",
+        text: `Create refused: ${body.message ?? res.message ?? "see the router logs"}`,
+      });
+    }
+    await load(new AbortController());
+  };
+
+  const deletePeer = async (peer: WireguardPeerView) => {
+    setBusy(peer.ref.id);
+    setNote(null);
+    const res = await client.wireguardDeletePeer(peer.ref.id);
+    setBusy("");
+    if (res.ok) {
+      setNote({
+        tone: "ok",
+        text: "Peer removed from the catalog and the runtime.",
+      });
+    } else {
+      const body = ((res as { data?: unknown }).data ?? {}) as {
+        message?: string;
+      };
+      setNote({
+        tone: "bad",
+        text: `Delete refused: ${body.message ?? "see the router logs"}`,
+      });
+    }
+    await load(new AbortController());
+  };
+
   return (
     <PageFrame page={page} bundle={bundle}>
+      {note && (
+        <div className="v1-banner" data-kind={note.tone} role="status">
+          {note.text}
+        </div>
+      )}
+      {serverList.length === 0 && (
+        <div className="v1-banner" data-kind="warn" role="status">
+          Create a WireGuard server first — peers attach to a server.
+        </div>
+      )}
       <RuntimeEvidencePanel
         rows={[
           { key: "peers", value: peers.length },
@@ -211,6 +358,115 @@ export function WireguardPeersPage({
           },
         ]}
       />
+      {creating && (
+        <div className="v1-card">
+          <div className="card-head">
+            <h3>New WireGuard peer</h3>
+          </div>
+          <div className="v1-form-grid">
+            <label>
+              Server
+              <select
+                value={form.serverId}
+                onChange={(e) => setForm({ ...form, serverId: e.target.value })}
+              >
+                <option value="">— select server —</option>
+                {serverList.map((srv) => (
+                  <option key={srv.ref.id} value={srv.ref.id}>
+                    {srv.displayName} ({srv.ref.id})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Peer name
+              <input
+                type="text"
+                value={form.displayName}
+                onChange={(e) =>
+                  setForm({ ...form, displayName: e.target.value })
+                }
+                placeholder="roadwarrior-alice"
+              />
+            </label>
+            <label>
+              Public key (base64, 32 bytes)
+              <input
+                type="text"
+                value={form.publicKey}
+                onChange={(e) =>
+                  setForm({ ...form, publicKey: e.target.value })
+                }
+              />
+            </label>
+            <label>
+              Allowed IPs (comma-separated CIDRs)
+              <input
+                type="text"
+                value={form.allowedIPs}
+                onChange={(e) =>
+                  setForm({ ...form, allowedIPs: e.target.value })
+                }
+              />
+            </label>
+            <label>
+              Endpoint (optional)
+              <input
+                type="text"
+                value={form.endpoint}
+                onChange={(e) => setForm({ ...form, endpoint: e.target.value })}
+                placeholder="203.0.113.9:51820"
+              />
+            </label>
+            <label>
+              Persistent keepalive (seconds)
+              <input
+                type="number"
+                min={0}
+                max={120}
+                value={form.persistentKeepalive}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    persistentKeepalive: Number(e.target.value) || 0,
+                  })
+                }
+              />
+            </label>
+            <label>
+              Isolation intent
+              <select
+                value={form.intent}
+                onChange={(e) => setForm({ ...form, intent: e.target.value })}
+              >
+                <option value="full-tunnel">full-tunnel</option>
+                <option value="router-only">router-only</option>
+                <option value="internet-only">internet-only</option>
+                <option value="selection">selection</option>
+                <option value="custom">custom</option>
+              </select>
+            </label>
+          </div>
+          <div className="v4-row" style={{ marginTop: 8 }}>
+            <button
+              type="button"
+              className="button button-primary"
+              disabled={busy !== "" || !formValid}
+              onClick={createPeer}
+            >
+              {busy === "create" ? "Creating…" : "Create peer"}
+            </button>
+            <button
+              type="button"
+              className="button"
+              disabled={busy !== ""}
+              onClick={() => setCreating(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
       <FilterBar
         value={query}
         onChange={setQuery}
@@ -221,6 +477,16 @@ export function WireguardPeersPage({
           </span>
         }
       />
+      <div className="v4-row" style={{ marginBottom: 8 }}>
+        <button
+          type="button"
+          className="button button-primary"
+          disabled={busy !== "" || serverList.length === 0}
+          onClick={() => setCreating(true)}
+        >
+          Add peer
+        </button>
+      </div>
       <DataTable<WireguardPeerView>
         rows={filtered}
         rowKey={(p) => p.ref.id}
@@ -240,58 +506,31 @@ export function WireguardPeersPage({
             render: (p) => <strong>{p.displayName}</strong>,
           },
           {
-            key: "server",
-            label: "Server",
-            mono: true,
-            render: (p) => p.serverRef.id,
-          },
-          {
             key: "allowedIPs",
-            label: "AllowedIPs",
-            mono: true,
-            render: (p) => p.allowedIPs.join(", ") || "—",
-          },
-          {
-            key: "endpoint",
-            label: "Endpoint",
-            mono: true,
-            render: (p) => p.endpoint ?? "—",
-          },
-          {
-            key: "enabled",
-            label: "Enabled",
+            label: "Allowed IPs",
             render: (p) => (
-              <span
-                className="v1-pill"
-                data-state={p.enabled ? "good" : "warn"}
-              >
-                {p.enabled ? "yes" : "no"}
-              </span>
+              <span className="v1-mono">{p.allowedIPs.join(", ") || "—"}</span>
             ),
           },
           {
-            key: "keepalive",
-            label: "Keepalive",
-            mono: true,
-            numeric: true,
-            render: (p) => p.persistentKeepalive ?? "—",
-          },
-          {
-            key: "digest",
-            label: "Public key digest",
-            mono: true,
-            render: (p) => p.publicKeyDigest.slice(0, 16) + "…",
+            key: "actions",
+            label: "",
+            render: (p) => (
+              <button
+                type="button"
+                className="button"
+                disabled={busy !== "" || !p.enabled}
+                onClick={() => deletePeer(p)}
+              >
+                {busy === p.ref.id ? "Removing…" : "Remove"}
+              </button>
+            ),
           },
         ]}
       />
-      <p className="v1-subtle v1-fs-xs">
-        Peer config export requires the VaultExport contract. Private keys are
-        never round-tripped through the dashboard.
-      </p>
     </PageFrame>
   );
 }
-
 export function XrayServersPage({
   page,
   bundle,

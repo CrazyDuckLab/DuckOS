@@ -12,11 +12,25 @@ import (
 // adapter's fixed owned directory, never user-selected filesystem paths.
 type Plan struct {
 	Networkd map[string]string `json:"networkd"`
+	// PPP holds the dialer artifacts (pppd peer files, xl2tpd LAC
+	// definitions, per-provider systemd units) that live under the
+	// adapter's owned PPP directory. Secrets never enter the plan.
+	PPP      map[string]string `json:"ppp,omitempty"`
 	DNSMasq  string            `json:"dnsmasq"`
 	NFTables string            `json:"nftables"`
 }
 
 var ErrPlanLimit = errors.New("generated configuration exceeds artifact capacity")
+
+// IPv6PDSections, when wired, renders the IPv6 Prefix Delegation
+// RA/DHCPv6/DNS sections of the currently delegated plan (CA-009). The
+// delegation is observed, not operator intent, so it must not enter
+// the journaled candidate; rendering it through this hook moves the
+// delegated prefixes through the same Safe Apply pipeline as every
+// other network change instead of a side channel. It returns "" when
+// no delegation is active. The agent composition root wires it to the
+// PD manager's durable state; tests inject fakes.
+var IPv6PDSections func() string
 
 func Render(c Config) (Plan, error) {
 	if err := c.Validate(); err != nil {
@@ -118,7 +132,11 @@ func Render(c Config) (Plan, error) {
 			}
 		}
 		mask := uint32(0xffffffff) << (32 - subnet.Bits())
-		fmt.Fprintf(&dns, "dhcp-range=set:%s,%s,%s,%d.%d.%d.%d,%ds\ndhcp-option=tag:%s,option:router,%s\ndhcp-option=tag:%s,option:dns-server,%s\n", i.ID, d.Start, d.End, byte(mask>>24), byte(mask>>16), byte(mask>>8), byte(mask), d.LeaseSeconds, i.ID, subnet.Addr(), i.ID, subnet.Addr())
+		router := subnet.Addr().String()
+		if d.Gateway != "" {
+			router = d.Gateway // the operator's explicit override
+		}
+		fmt.Fprintf(&dns, "dhcp-range=set:%s,%s,%s,%d.%d.%d.%d,%ds\ndhcp-option=tag:%s,option:router,%s\ndhcp-option=tag:%s,option:dns-server,%s\n", i.ID, d.Start, d.End, byte(mask>>24), byte(mask>>16), byte(mask>>8), byte(mask), d.LeaseSeconds, i.ID, router, i.ID, router)
 		for _, r := range d.Reservations {
 			fmt.Fprintf(&dns, "dhcp-host=%s,%s,%s\n", r.MAC, r.Address, r.Hostname)
 		}
@@ -129,8 +147,16 @@ func Render(c Config) (Plan, error) {
 	for _, r := range c.DNS.Records {
 		fmt.Fprintf(&dns, "host-record=%s,%s\n", r.Name, r.Address)
 	}
+	pdSections := ""
+	if IPv6PDSections != nil {
+		pdSections = IPv6PDSections()
+	}
 	if lanCount > 0 {
-		p.DNSMasq = dns.String()
+		p.DNSMasq = dns.String() + pdSections
+	} else if pdSections != "" {
+		// A delegated LAN carries RA/DHCPv6 service even without an
+		// IPv4 DHCP server: the delegated prefixes are the listener.
+		p.DNSMasq = pdSections
 	} else if len(c.DNS.Upstreams) > 0 || len(c.DNS.Records) > 0 {
 		return Plan{}, errors.New("DNS service requires a managed LAN listener")
 	}
@@ -151,9 +177,7 @@ func Render(c Config) (Plan, error) {
 	// own management plane on eth0.
 	managedNames := make([]string, 0, len(ordered))
 	for _, i := range ordered {
-		if i.Kind == "physical" || i.Kind == "bridge" || i.Kind == "vlan" {
-			managedNames = append(managedNames, i.Name)
-		}
+		managedNames = append(managedNames, DeviceName(i))
 	}
 	nft.WriteString("destroy table inet duckos\ntable inet duckos {\n chain input {\n  type filter hook input priority filter; policy drop;\n")
 	if len(managedNames) > 0 {
@@ -163,13 +187,19 @@ func Render(c Config) (Plan, error) {
 		// managed interface, accept unconditionally.
 		nft.WriteString("  accept\n")
 	}
-	nft.WriteString("  iifname \"lo\" accept\n  ct state invalid drop\n  ct state established,related accept\n  meta l4proto ipv6-icmp accept\n  ip protocol icmp accept\n")
+	nft.WriteString("  iifname \"lo\" accept\n  ct state invalid drop\n")
+	c.renderRouterInputGuard(&nft, links)
+	nft.WriteString("  ct state established,related accept\n  meta l4proto ipv6-icmp accept\n  ip protocol icmp accept\n")
+	c.renderRouterInput(&nft, links)
 	c.renderManagement(&nft, links)
 	for _, i := range ordered {
 		if i.Management {
 			fmt.Fprintf(&nft, "  iifname %q tcp dport { 22, 443 } accept\n", i.Name)
 		}
 		if i.Role == "lan" {
+			// Prerouting redirect changes the destination to this router;
+			// redirected DNS therefore traverses INPUT and needs the same
+			// LAN-only resolver admission as an explicitly addressed query.
 			fmt.Fprintf(&nft, "  iifname %q udp dport 53 accept\n  iifname %q tcp dport 53 accept\n", i.Name, i.Name)
 			if i.DHCPServer != nil {
 				fmt.Fprintf(&nft, "  iifname %q udp sport 68 udp dport 67 accept\n", i.Name)
@@ -181,9 +211,29 @@ func Render(c Config) (Plan, error) {
 		if i.DHCPClient == "ipv6" || i.DHCPClient == "dual" {
 			fmt.Fprintf(&nft, "  iifname %q udp sport 547 udp dport 546 accept\n", i.Name)
 		}
+		if i.PPP != nil && i.PPP.MSSClamp {
+			dev := DeviceName(i)
+			if i.PPP.MSSClampPMTU {
+				fmt.Fprintf(&nft, "  oifname %q tcp flags syn tcp option maxseg size set rt mtu\n", dev)
+			} else {
+				mru := i.PPP.MRU
+				if mru == 0 {
+					mru = i.MTU
+				}
+				fmt.Fprintf(&nft, "  oifname %q tcp flags syn tcp option maxseg size set %d\n", dev, mru-40)
+			}
+		}
 	}
 	compileForward(c).render(&nft, links)
 	p.NFTables = nft.String()
+	ppp, err := renderPPPPlan(c)
+	if err != nil {
+		return Plan{}, err
+	}
+	if err := validatePPPPlan(ppp); err != nil {
+		return Plan{}, fmt.Errorf("%w: %v", ErrPlanLimit, err)
+	}
+	p.PPP = ppp
 	if err := validateArtifacts(p.Networkd); err != nil {
 		return Plan{}, fmt.Errorf("%w: %v", ErrPlanLimit, err)
 	}

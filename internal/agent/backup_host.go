@@ -9,6 +9,8 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"log"
 	"net/http"
 	"time"
 )
@@ -93,6 +95,12 @@ func (h *BackupHost) ServeBackup(w http.ResponseWriter, r *http.Request) {
 	if id == "" {
 		backups, err := h.List(ctx)
 		if err != nil {
+			// The observation failure is otherwise invisible: the
+			// operator sees only the 503. Log the reason (bounded,
+			// no secret material) so the installed host can be
+			// diagnosed (two-VM witness: the 503 reason stayed
+			// invisible for a whole debug session).
+			log.Printf("backup: catalog observation failed: %v", err)
 			problem(w, 503, "backup_unavailable")
 			return
 		}
@@ -102,6 +110,7 @@ func (h *BackupHost) ServeBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	plan, err := h.Plan(ctx, id)
 	if err != nil {
+		log.Printf("backup: plan observation failed: %v", err)
 		problem(w, 503, "backup_plan_unavailable")
 		return
 	}
@@ -141,7 +150,7 @@ type backupPlanResponse struct {
 type stubBackupObserver struct{}
 
 func (stubBackupObserver) List(_ context.Context) ([]BackupSummary, error) {
-	return []BackupSummary{}, nil
+	return nil, errors.New("backup catalog not configured")
 }
 
 func (stubBackupObserver) Plan(_ context.Context, _ string) (RestorePlanSummary, error) {

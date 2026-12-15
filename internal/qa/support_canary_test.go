@@ -18,7 +18,7 @@ var _ = json.Marshal
 //
 // This is the §16/§42 baseline: a unit-test of the
 // redaction contract, run on every CI, on Darwin, and on
-// duck-dev-01. It is the cheap, deterministic layer; a
+// duck-lab-a. It is the cheap, deterministic layer; a
 // real lab canary grep is layered on top of this in §49.
 func TestSupportBundleNoCanaryLeak(t *testing.T) {
 	vault := NewCanary("vault")
@@ -83,10 +83,10 @@ func TestSupportBundleNoCanaryLeak(t *testing.T) {
 // untouched, so the bundle remains useful for diagnostics.
 func TestSupportBundleRedactionPreservesPlainContent(t *testing.T) {
 	bb := support.NewBundleBuilder("h", "v", support.NewRedactor(support.DefaultPatterns()), nil)
-	body := "version: duckos v1.0.0\nuptime: 12345s\ninterface: eth0 172.18.4.149/16"
+	body := "version: duckos v1.0.0\nuptime: 12345s\ninterface: eth0 172.29.4.149/16"
 	bb.Add(support.File{Path: "/status.txt", Redact: true, Body: []byte(body)})
 	out := bb.Build()
-	if !strings.Contains(string(out.Files[0].Body), "eth0 172.18.4.149/16") {
+	if !strings.Contains(string(out.Files[0].Body), "eth0 172.29.4.149/16") {
 		t.Fatalf("plain content over-redacted: %q", out.Files[0].Body)
 	}
 }

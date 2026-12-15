@@ -13,7 +13,7 @@
 //     management interface.
 //
 // The harness is meant to be invoked from go test on
-// duck-dev-01 and from Darwin in CI. It must never log or
+// duck-lab-a and from Darwin in CI. It must never log or
 // print canary values verbatim to anywhere except the
 // controlled test report.
 package qa

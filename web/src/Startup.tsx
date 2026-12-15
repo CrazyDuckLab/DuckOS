@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { App } from "./App";
-import { DuckMark } from "./icons";
+import { BrandMark } from "./icons";
 
 export function Startup() {
   const [mode, setMode] = useState<"legacy" | "enroll" | "login" | null>(null);
@@ -44,7 +44,7 @@ export function Startup() {
   return (
     <main className="login-page">
       <section className="login-card glass" aria-live="polite">
-        <DuckMark />
+        <BrandMark />
         <h1>DuckOS</h1>
         <p>
           {error

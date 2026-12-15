@@ -28,7 +28,11 @@ import { test, expect, type Page } from "@playwright/test";
 interface Interface {
   name: string;
   state: "up" | "down";
-  addresses: Array<{ address: string; family: "ipv4" | "ipv6"; prefixLength: number }>;
+  addresses: Array<{
+    address: string;
+    family: "ipv4" | "ipv6";
+    prefixLength: number;
+  }>;
 }
 
 const VIEWPORTS = [
@@ -37,7 +41,11 @@ const VIEWPORTS = [
   { name: "1920x1080", width: 1920, height: 1080 },
 ];
 
-const DATASETS: Array<{ label: string; ifaces: Interface[]; expectedEasyRows: number }> = [
+const DATASETS: Array<{
+  label: string;
+  ifaces: Interface[];
+  expectedEasyRows: number;
+}> = [
   {
     label: "2 interfaces",
     expectedEasyRows: 2,
@@ -91,46 +99,65 @@ const DATASETS: Array<{ label: string; ifaces: Interface[]; expectedEasyRows: nu
   },
 ];
 
-async function loadHarness(page: Page, ifaces: Interface[], mode: "easy" | "full"): Promise<void> {
+async function loadHarness(
+  page: Page,
+  ifaces: Interface[],
+  mode: "easy" | "full",
+): Promise<void> {
   // The harness is intentionally optional. If it is not
   // present the test skips itself so the suite stays green
   // on hosts where the standalone HTML has not been wired up.
-  const response = await page.goto("/harness.html", { waitUntil: "domcontentloaded" });
+  const response = await page.goto("/harness.html", {
+    waitUntil: "domcontentloaded",
+  });
   if (!response || response.status() !== 200) {
     test.skip(true, "easy-devices harness not available");
     return;
   }
-  await page.addInitScript(({ ifaces, mode }) => {
-    interface IAddress {
-      address: string;
-      family: "ipv4" | "ipv6";
-      prefixLength: number;
-    }
-    interface IInterface {
-      name: string;
-      state: "up" | "down";
-      addresses: IAddress[];
-    }
-    const win = window as unknown as {
-      __duckosEasyInterfaces: IInterface[];
-      __duckosEasyMode: "easy" | "full";
-    };
-    win.__duckosEasyInterfaces = ifaces;
-    win.__duckosEasyMode = mode;
-  }, { ifaces, mode });
+  await page.addInitScript(
+    ({ ifaces, mode }) => {
+      interface IAddress {
+        address: string;
+        family: "ipv4" | "ipv6";
+        prefixLength: number;
+      }
+      interface IInterface {
+        name: string;
+        state: "up" | "down";
+        addresses: IAddress[];
+      }
+      const win = window as unknown as {
+        __duckosEasyInterfaces: IInterface[];
+        __duckosEasyMode: "easy" | "full";
+      };
+      win.__duckosEasyInterfaces = ifaces;
+      win.__duckosEasyMode = mode;
+    },
+    { ifaces, mode },
+  );
   await page.goto("/harness.html");
-  await page.waitForSelector(".v4-table, [data-empty='true']", { timeout: 10_000 });
+  await page.waitForSelector(".v4-table, [data-empty='true']", {
+    timeout: 10_000,
+  });
 }
 
 test.describe("Easy Devices rendered layout @ e2e", () => {
   for (const vp of VIEWPORTS) {
     for (const ds of DATASETS) {
-      test(`${vp.name} – ${ds.label} – first row never overlaps header`, async ({ page }) => {
+      test(`${vp.name} – ${ds.label} – first row never overlaps header`, async ({
+        page,
+      }) => {
         await page.setViewportSize({ width: vp.width, height: vp.height });
         await loadHarness(page, ds.ifaces, "easy");
-        const headerBox = await page.locator(".v4-table thead th").first().boundingBox();
+        const headerBox = await page
+          .locator(".v4-table thead th")
+          .first()
+          .boundingBox();
         if (!headerBox) throw new Error("header bounding box unavailable");
-        const firstRowBox = await page.locator(".v4-table tbody tr").first().boundingBox();
+        const firstRowBox = await page
+          .locator(".v4-table tbody tr")
+          .first()
+          .boundingBox();
         if (!firstRowBox) return; // empty table is vacuously fine
         expect(firstRowBox.y).toBeGreaterThanOrEqual(
           headerBox.y + headerBox.height - 1,
@@ -171,14 +198,22 @@ test.describe("Easy Devices rendered layout @ e2e", () => {
   test("Easy Mode hides the loopback interface", async ({ page }) => {
     const ds = DATASETS.find((d) => d.label.startsWith("3 interfaces"))!;
     await loadHarness(page, ds.ifaces, "easy");
-    const loCount = await page.locator(".v4-table tbody tr").filter({ hasText: "lo" }).count();
+    // Exact-name match: hasText("lo") alone substring-matches
+    // "eth-long-interface-name-very-long" ("long" contains "lo").
+    const loCount = await page
+      .locator(".v4-table tbody tr")
+      .filter({ has: page.locator("td:first-child", { hasText: /^lo$/ }) })
+      .count();
     expect(loCount).toBe(0);
   });
 
   test("Full Mode shows the loopback interface", async ({ page }) => {
     const ds = DATASETS.find((d) => d.label.startsWith("3 interfaces"))!;
     await loadHarness(page, ds.ifaces, "full");
-    const loCount = await page.locator(".v4-table tbody tr").filter({ hasText: "lo" }).count();
+    const loCount = await page
+      .locator(".v4-table tbody tr")
+      .filter({ has: page.locator("td:first-child", { hasText: /^lo$/ }) })
+      .count();
     expect(loCount).toBeGreaterThan(0);
   });
 
@@ -199,13 +234,18 @@ test.describe("Easy Devices rendered layout @ e2e", () => {
         {
           name: "eth0",
           state: "up",
-          addresses: [{ address: "10.0.0.1", family: "ipv4", prefixLength: 24 }],
+          addresses: [
+            { address: "10.0.0.1", family: "ipv4", prefixLength: 24 },
+          ],
         },
       ],
       "easy",
     );
     // Debug: capture table HTML so failures are diagnosable.
-    const html = await page.locator(".v4-table").first().evaluate((el) => el.outerHTML);
+    const html = await page
+      .locator(".v4-table")
+      .first()
+      .evaluate((el) => el.outerHTML);
     const sticky = await page
       .locator(".v4-table thead th")
       .first()

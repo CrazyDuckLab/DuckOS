@@ -18,7 +18,8 @@ import (
 )
 
 var XrayPath = "/usr/local/bin/xray"
-var StageDir = "/var/lib/duckos-agent/xray"
+
+// StageDir is declared platform-neutrally in render.go.
 var ErrBackend = errors.New("xray: backend unavailable")
 var ErrConfig = errors.New("xray: configuration is invalid")
 var ErrActive = errors.New("xray: no active process")
@@ -46,7 +47,8 @@ type Runtime struct {
 	// and Apply will fail them with a typed error. The
 	// agent composition root MUST bind a resolver at
 	// startup (production: *VaultLifecycle.XrayResolver()).
-	resolver Resolver
+	resolver  Resolver
+	transform func(context.Context, Config) (Config, error)
 }
 
 func NewRuntime() (*Runtime, error) {
@@ -140,6 +142,12 @@ func (r *Runtime) ApplyWith(ctx context.Context, servers []Server, users []User)
 			return err
 		}
 		cfg = mcfg
+	}
+	if r.transform != nil {
+		cfg, err = r.transform(ctx, cfg)
+		if err != nil {
+			return err
+		}
 	}
 	return r.applyLocked(ctx, cfg)
 }
@@ -487,4 +495,47 @@ func bytesContains(haystack, needle []byte) bool {
 		}
 	}
 	return false
+}
+
+// SetConfigTransform installs the Agent-owned router composition hook. Every
+// catalog reload re-composes the current network intent, so server CRUD cannot
+// silently remove transparent listeners or restore a stale routing policy.
+func (r *Runtime) SetConfigTransform(fn func(context.Context, Config) (Config, error)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.transform = fn
+}
+
+// ValidateConfig invokes the pinned native parser without replacing a process.
+// Parser output is discarded because it may contain secret material.
+func (r *Runtime) ValidateConfig(ctx context.Context, cfg Config) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	raw, err := json.Marshal(cfg)
+	if err != nil || len(raw) > 1<<20 {
+		return ErrConfig
+	}
+	f, err := os.CreateTemp(r.stage, ".router-preflight-")
+	if err != nil {
+		return ErrConfig
+	}
+	path := f.Name()
+	defer os.Remove(path)
+	if err := f.Chmod(0600); err != nil {
+		_ = f.Close()
+		return ErrConfig
+	}
+	if _, err := f.Write(raw); err != nil {
+		_ = f.Close()
+		return ErrConfig
+	}
+	if err := f.Close(); err != nil {
+		return ErrConfig
+	}
+	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := exec.CommandContext(bounded, r.binary, "run", "-c", path, "-test").Run(); err != nil {
+		return ErrConfig
+	}
+	return nil
 }

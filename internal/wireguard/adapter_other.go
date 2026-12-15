@@ -5,8 +5,12 @@ package wireguard
 import "context"
 
 // IPRouteRunner is a stub on non-Linux hosts. Production code never
-// reaches this path; tests use the synthetic fakeRunner instead.
-type IPRouteRunner struct{}
+// reaches this path; tests use the synthetic fakeRunner instead. The
+// Binary field mirrors the Linux shape so the neutral composition
+// root compiles; Run still refuses.
+type IPRouteRunner struct {
+	Binary string
+}
 
 func (IPRouteRunner) Run(_ context.Context, _ []string) (string, error) {
 	return "", errUnsupportedAdapter
@@ -21,8 +25,12 @@ func (*unsupportedAdapterError) Error() string {
 }
 
 // LocalFilesystem is a stub on non-Linux hosts. The kernel adapter
-// refuses to operate; tests use the synthetic fakeFilesystem.
-type LocalFilesystem struct{}
+// refuses to operate; tests use the synthetic fakeFilesystem. The
+// Dir field mirrors the Linux shape so the neutral composition root
+// compiles.
+type LocalFilesystem struct {
+	Dir string
+}
 
 func (LocalFilesystem) WriteAtomic(_ context.Context, _ string, _ uint32, _ []byte) error {
 	return errUnsupportedAdapter

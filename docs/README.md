@@ -1,13 +1,10 @@
-# DuckOS documentation
+# DuckOS v1.0.0
 
-## Install and operate beta.2
-
-- [Installation](install.md) — Debian 13, architecture selection, checksums, preflight and enrollment.
-- [User guide](user/README.md) — Easy / Full modes, networking, diagnostics and recovery.
-- [CLI and API](cli-api.md) — actual beta.2 availability and public contracts.
-- [Troubleshooting](troubleshooting.md) and [recovery](user/recovery.md).
-- [Platform matrix](compatibility.md), [limitations](beta-limitations.md) and [qualification](qualification-beta2.md).
-- [Release notes](release-notes.md) and [changelog](../CHANGELOG.md).
+- [Installation](install.md) and [release notes](release-notes.md)
+- [User guide](user/README.md) · [Руководство на русском](user/quick-start-ru.md)
+- [Interface gallery](assets/screenshots/README.md)
+- [CLI and API](cli-api.md) · [Troubleshooting](user/troubleshooting.md) · [Recovery](user/recovery.md)
+- [Platform matrix](compatibility.md) and [changelog](../CHANGELOG.md)
 
 ## Architecture and security
 
@@ -22,14 +19,14 @@
 - [Development](development.md), [testing](testing.md), [contribution policy](../CONTRIBUTING.md) and [engineering policy](../AGENTS.md).
 - [Product scope](product-spec-1.0.md), [roadmap](roadmap.md), [open decisions](open-decisions.md) and [ADRs](adr/).
 - [UX principles](ux-principles.md) and [V1 design documentation](ux-v1/).
-- [Historical qualification report](../beta2-final-report.md); current evidence is summarized [here](qualification-beta2.md).
+- [Historical qualification report](../beta2-final-report.md); current evidence is summarized in the [release notes](release-notes.md).
 
 ## Licensing and identity
 
 - [GPL-3.0-only license](../LICENSE), [copyright](../COPYRIGHT.md), [trademarks](../TRADEMARKS.md) and [licensing model](licensing.md).
 - [Third-party licenses](third-party-licenses.md) and [draft CLA](../CLA.md).
-- [Existing branding](brand-mark.md) and [historical beta.1 screenshot provenance](assets/screenshots/README.md).
+- [Existing branding](brand-mark.md) and [screenshots](assets/screenshots/README.md).
 
 Documentation is versioned with source. Product specifications and historical
-procedures describe broader intent or earlier evidence; consult beta.2 release
-notes and qualification boundaries before treating a workflow as supported.
+procedures describe broader intent or earlier evidence; consult the current release
+notes and platform matrix before treating a workflow as supported.

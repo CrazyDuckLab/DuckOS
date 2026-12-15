@@ -22,6 +22,7 @@ import (
 // thin translation layer that maps the public HTTP surface
 // onto the typed Engine methods.
 func (h *Handler) handleConfig(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store, private")
 	permission := identity.ConfigureNetwork
 	if r.URL.Path == "/api/v1/config/status" {
 		permission = identity.Observe
@@ -31,7 +32,9 @@ func (h *Handler) handleConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if permission == identity.ConfigureNetwork {
-		r = r.WithContext(engine.WithAuthenticatedActor(r.Context(), user.Username))
+		ctx := engine.WithAuthenticatedActor(r.Context(), user.Username)
+		ctx = engine.WithForwardedToken(ctx, identity.ForwardedToken(h.assertionKey, user))
+		r = r.WithContext(ctx)
 	}
 	if r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.RawPath != "" {
 		problem(w, r, 400, CatValidation, "invalid_request", "Configuration parameters must not appear in URLs.")
@@ -45,6 +48,9 @@ func (h *Handler) handleConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/config/")
+	if r.URL.Path == "/api/v1/config" {
+		path = "current"
+	}
 	operation, txID, hasID := strings.Cut(path, "/")
 	if hasID && ((operation != "confirm" && operation != "rollback") || !state.ValidTransactionID(txID)) {
 		problem(w, r, 400, CatValidation, "invalid_request", "A canonical transaction ID is required.")
@@ -56,6 +62,22 @@ func (h *Handler) handleConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch operation {
+	case "current":
+		if r.Method != http.MethodGet {
+			writeAllow(w, "GET")
+			problem(w, r, 405, CatValidation, "method_not_allowed", "Current configuration is read-only.")
+			return
+		}
+		if r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+			problem(w, r, 400, CatValidation, "invalid_request", "Configuration read does not accept a body.")
+			return
+		}
+		current, err := cfg.CurrentNetwork(r.Context())
+		if err != nil {
+			writeEngineError(w, r, err)
+			return
+		}
+		writeJSON(w, 200, current)
 	case "status":
 		if r.Method != http.MethodGet {
 			writeAllow(w, "GET")
@@ -79,6 +101,14 @@ func (h *Handler) handleConfig(w http.ResponseWriter, r *http.Request) {
 			problem(w, r, 400, errorCategoryFromCode("invalid_request"), "invalid_request", err.Error())
 			return
 		}
+		if bodyCarriesDesired(body) {
+			candidate, cerr := resolveCandidate(cfg, body)
+			if cerr != nil {
+				problem(w, r, 422, CatValidation, "invalid_desired", cerr.Error())
+				return
+			}
+			body = patchCandidate(body, candidate)
+		}
 		var req engine.ConfigDiffRequest
 		if err := json.Unmarshal(body, &req); err != nil {
 			problem(w, r, 400, errorCategoryFromCode("invalid_request"), "invalid_request", "Diff body could not be decoded.")
@@ -100,6 +130,14 @@ func (h *Handler) handleConfig(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			problem(w, r, 400, errorCategoryFromCode("invalid_request"), "invalid_request", err.Error())
 			return
+		}
+		if bodyCarriesDesired(body) {
+			candidate, cerr := resolveCandidate(cfg, body)
+			if cerr != nil {
+				problem(w, r, 422, CatValidation, "invalid_desired", cerr.Error())
+				return
+			}
+			body = patchCandidate(body, candidate)
 		}
 		var req engine.ConfigApplyRequest
 		if err := json.Unmarshal(body, &req); err != nil {

@@ -39,13 +39,16 @@ const (
 	DaemonRIPNG  Daemon = "ripngd"
 	DaemonBFD    Daemon = "bfdd"
 	DaemonStatic Daemon = "staticd"
+	DaemonLDP    Daemon = "ldpd"
+	DaemonPIM    Daemon = "pimd"
 )
 
 // Valid reports whether d is known.
 func (d Daemon) Valid() bool {
 	switch d {
 	case DaemonZebra, DaemonBGP, DaemonOSPF, DaemonOSPF6,
-		DaemonISIS, DaemonRIP, DaemonRIPNG, DaemonBFD, DaemonStatic:
+		DaemonISIS, DaemonRIP, DaemonRIPNG, DaemonBFD, DaemonStatic,
+		DaemonLDP, DaemonPIM:
 		return true
 	}
 	return false
@@ -67,11 +70,17 @@ type Neighbor struct {
 
 // Valid reports whether n is well-formed.
 func (n Neighbor) Valid() error {
-	if n.Address == "" {
-		return errors.New("frr: neighbor address is required")
+	if !validNeighborAddress(n.Address) {
+		return errors.New("frr: neighbor address must be an IP or a canonical interface name")
 	}
 	if n.RemoteAS > 4294967295 {
 		return errors.New("frr: remoteAS out of range")
+	}
+	if n.Password != "" && !frrPasswordPattern.MatchString(n.Password) {
+		return errors.New("frr: neighbor password must be printable non-whitespace (max 80)")
+	}
+	if n.Description != "" && !frrFreeTextPattern.MatchString(n.Description) {
+		return errors.New("frr: neighbor description must be one printable line (max 128)")
 	}
 	return nil
 }
@@ -105,14 +114,67 @@ type BGPSession struct {
 	LargeCommunity       bool `json:"largeCommunity,omitempty"`
 	RouteReflector       bool `json:"routeReflector,omitempty"`
 	RouteReflectorClient bool `json:"routeReflectorClient,omitempty"`
-	GracefulRestart      bool `json:"gracefulRestart,omitempty"`
-	MultipathRelax       bool `json:"multipathRelax,omitempty"`
-	AddPath              bool `json:"addPath,omitempty"`
-	MaxPrefix            int  `json:"maxPrefix,omitempty"`
-	RPKIOut              bool `json:"rpkiOut,omitempty"`
+	// EBGPPolicyNo renders "bgp ebgp-requires-policy no": FRR 10.x
+	// enables the eBGP policy requirement by default, which silently
+	// discards every update to/from an eBGP neighbor that has no
+	// route-map — the session looks Established while zero prefixes
+	// flow (live witness: the A/B pair over WG showed (Policy) in
+	// State/PfxRcd on both ends). The knob is the documented FRR
+	// toggle for lab/test pairs without explicit policy.
+	EBGPPolicyNo    bool `json:"ebgpPolicyNo,omitempty"`
+	GracefulRestart bool `json:"gracefulRestart,omitempty"`
+	MultipathRelax  bool `json:"multipathRelax,omitempty"`
+	AddPath         bool `json:"addPath,omitempty"`
+	MaxPrefix       int  `json:"maxPrefix,omitempty"`
+	RPKIOut         bool `json:"rpkiOut,omitempty"`
+	// EVPN attaches the l2vpn evpn address family (P037).
+	EVPN *BGPEVPN `json:"evpn,omitempty"`
 }
 
 var bgpNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
+
+// Renderer-safety patterns. frr.conf is line-oriented and consumed by
+// `vtysh -f`, so every interpolated free-form field must reject line
+// breaks and control characters — otherwise a crafted description or
+// password injects arbitrary configuration lines that survive reboots
+// (they are persisted in the durable store and re-rendered on boot).
+var (
+	// frrFreeTextPattern bounds one-line free text (descriptions):
+	// printable, no quotes-style surprises beyond FRR's own, and
+	// never a control character.
+	frrFreeTextPattern = regexp.MustCompile(`^[^\x00-\x1f\x7f]{0,128}$`)
+	// frrPasswordPattern bounds BGP/OSPF passwords: printable
+	// non-whitespace (the renderer emits them space-delimited).
+	frrPasswordPattern = regexp.MustCompile(`^[!-~]{1,80}$`)
+	// frrInterfacePattern is the Linux interface-name shape used for
+	// neighbor/unnumbered and passive-interface fields.
+	frrInterfacePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,15}$`)
+	// frrAreaPattern accepts an OSPF area ID as a dotted quad or a
+	// plain number, and nothing else.
+	frrAreaPattern = regexp.MustCompile(`^([0-9]{1,10}|[0-9]{1,3}(\.[0-9]{1,3}){3})$`)
+	// frrRedistributeAllowed is the conservative source allowlist for
+	// `redistribute <source>` lines.
+	frrRedistributeAllowed = map[string]bool{
+		"bgp": true, "connected": true, "kernel": true, "static": true,
+		"ospf": true, "ospf6": true, "rip": true, "ripng": true,
+		"isis": true, "nhrp": true, "table": true,
+	}
+	// frrPathPattern bounds log-file style absolute paths: no
+	// traversal escapes beyond canonical segments.
+	frrPathPattern = regexp.MustCompile(`^/[a-zA-Z0-9._/-]{0,200}$`)
+)
+
+// validNeighborAddress accepts a parser IP or a canonical Linux
+// interface name (unnumbered neighbors).
+func validNeighborAddress(s string) bool {
+	if s == "" {
+		return false
+	}
+	if _, err := netip.ParseAddr(s); err == nil {
+		return true
+	}
+	return frrInterfacePattern.MatchString(s)
+}
 
 // Valid reports whether b is well-formed.
 func (b BGPSession) Valid() error {
@@ -135,6 +197,11 @@ func (b BGPSession) Valid() error {
 			return err
 		}
 	}
+	if b.EVPN != nil {
+		if err := b.EVPN.Valid(); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -148,8 +215,8 @@ type OSPFArea struct {
 
 // Valid reports whether a is well-formed.
 func (a OSPFArea) Valid() error {
-	if a.ID == "" {
-		return errors.New("frr: ospf area id is required")
+	if !frrAreaPattern.MatchString(a.ID) {
+		return errors.New("frr: ospf area id must be a dotted quad or a number")
 	}
 	for _, n := range a.Networks {
 		if err := n.Valid(); err != nil {
@@ -176,6 +243,17 @@ func (o OSPFInstance) Valid() error {
 	if o.RouterID == "" {
 		return errors.New("frr: ospf routerID is required")
 	}
+	if addr, err := netip.ParseAddr(o.RouterID); err != nil || !addr.Is4() {
+		return errors.New("frr: ospf routerID must be an IPv4 address")
+	}
+	for _, p := range o.Passive {
+		if !frrInterfacePattern.MatchString(p) {
+			return errors.New("frr: ospf passive-interface must be a canonical interface name: " + p)
+		}
+	}
+	if o.Redistribute != "" && !frrRedistributeAllowed[o.Redistribute] {
+		return errors.New("frr: ospf redistribute source is unknown: " + o.Redistribute)
+	}
 	for _, a := range o.Areas {
 		if err := a.Valid(); err != nil {
 			return err
@@ -189,13 +267,71 @@ type Config struct {
 	Daemons []Daemon       `json:"daemons"`
 	BGP     []BGPSession   `json:"bgp,omitempty"`
 	OSPF    []OSPFInstance `json:"ospf,omitempty"`
-	LogFile string         `json:"logFile,omitempty"`
+	// VRF (P029), BFD (P033), LDP (P036), PIM (P038) extend the
+	// canonical config; the sections render into the same
+	// frr.conf the Safe Apply path stages and reloads.
+	VRF []VRF       `json:"vrf,omitempty"`
+	BFD *BFDSection `json:"bfd,omitempty"`
+	LDP *LDPSection `json:"ldp,omitempty"`
+	PIM *PIMSection `json:"pim,omitempty"`
+	// RouteMaps (P034 "Route Filters / Redistribution") extend the
+	// canonical config: route-map stanzas the BGP/OSPF sections can
+	// reference by name. The P034 editor edits them through the FRR
+	// transactional channel like every other routing section.
+	RouteMaps []RouteMap `json:"routeMaps,omitempty"`
+	LogFile   string     `json:"logFile,omitempty"`
+}
+
+// RouteMap is one FRR route-map stanza: "route-map <name> <action> <seq>"
+// with at most one match clause (an ip address prefix-list) and at most
+// one set clause. The P034 columns "Map; match; action" map to these
+// fields directly.
+type RouteMap struct {
+	Name            string `json:"name"`
+	Action          string `json:"action"` // "permit" | "deny"
+	Seq             int    `json:"seq"`
+	MatchPrefixList string `json:"matchPrefixList"`
+	Set             string `json:"set,omitempty"`
+}
+
+var routeMapNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// clauseSafe rejects the characters that would break the frr.conf line
+// structure (newlines, comment markers, exclamation separators).
+func clauseSafe(s string) bool {
+	if len(s) > 128 {
+		return false
+	}
+	return !strings.ContainsAny(s, "\n\r!#")
+}
+
+// Valid enforces the per-stanza contract.
+func (r RouteMap) Valid() error {
+	if !routeMapNamePattern.MatchString(r.Name) {
+		return errors.New("frr: route-map name is not canonical")
+	}
+	if r.Action != "permit" && r.Action != "deny" {
+		return errors.New("frr: route-map action must be permit or deny")
+	}
+	if r.Seq < 1 || r.Seq > 65535 {
+		return errors.New("frr: route-map seq out of range")
+	}
+	if !clauseSafe(r.MatchPrefixList) {
+		return errors.New("frr: route-map match clause is not safe")
+	}
+	if r.Set != "" && !clauseSafe(r.Set) {
+		return errors.New("frr: route-map set clause is not safe")
+	}
+	return nil
 }
 
 // Valid reports whether c is well-formed.
 func (c Config) Valid() error {
 	if len(c.Daemons) == 0 {
 		return errors.New("frr: at least one daemon is required")
+	}
+	if c.LogFile != "" && (!frrPathPattern.MatchString(c.LogFile) || strings.Contains(c.LogFile, "..")) {
+		return errors.New("frr: logFile must be an absolute canonical path")
 	}
 	for _, d := range c.Daemons {
 		if !d.Valid() {
@@ -209,6 +345,42 @@ func (c Config) Valid() error {
 	}
 	for _, o := range c.OSPF {
 		if err := o.Valid(); err != nil {
+			return err
+		}
+	}
+	seenRM := map[string]bool{}
+	for _, rm := range c.RouteMaps {
+		if err := rm.Valid(); err != nil {
+			return err
+		}
+		key := rm.Name + "/" + fmt.Sprint(rm.Seq)
+		if seenRM[key] {
+			return errors.New("frr: duplicate route-map name/seq: " + key)
+		}
+		seenRM[key] = true
+	}
+	names := map[string]bool{}
+	for _, v := range c.VRF {
+		if err := v.Valid(); err != nil {
+			return err
+		}
+		if names[v.Name] {
+			return errors.New("frr: duplicate vrf " + v.Name)
+		}
+		names[v.Name] = true
+	}
+	if c.BFD != nil {
+		if err := c.BFD.Valid(); err != nil {
+			return err
+		}
+	}
+	if c.LDP != nil {
+		if err := c.LDP.Valid(); err != nil {
+			return err
+		}
+	}
+	if c.PIM != nil {
+		if err := c.PIM.Valid(); err != nil {
 			return err
 		}
 	}
@@ -250,10 +422,43 @@ func Render(c Config) (string, error) {
 	for _, b := range bgp {
 		renderBGP(&sb, b)
 	}
+	// Route-map stanzas sort by (name, seq); FRR evaluates matches in
+	// sequence order, so the deterministic render pins that order too.
+	rms := append([]RouteMap(nil), c.RouteMaps...)
+	sort.SliceStable(rms, func(i, k int) bool {
+		if rms[i].Name != rms[k].Name {
+			return rms[i].Name < rms[k].Name
+		}
+		return rms[i].Seq < rms[k].Seq
+	})
+	for _, rm := range rms {
+		fmt.Fprintf(&sb, "route-map %s %s %d\n", rm.Name, rm.Action, rm.Seq)
+		if rm.MatchPrefixList != "" {
+			fmt.Fprintf(&sb, " match ip address prefix-list %s\n", rm.MatchPrefixList)
+		}
+		if rm.Set != "" {
+			fmt.Fprintf(&sb, " set %s\n", rm.Set)
+		}
+		sb.WriteString("!\n")
+	}
 	ospf := append([]OSPFInstance(nil), c.OSPF...)
 	sort.Slice(ospf, func(i, k int) bool { return ospf[i].Name < ospf[k].Name })
 	for _, o := range ospf {
 		renderOSPF(&sb, o)
+	}
+	vrfs := append([]VRF(nil), c.VRF...)
+	sort.Slice(vrfs, func(i, k int) bool { return vrfs[i].Name < vrfs[k].Name })
+	for _, v := range vrfs {
+		renderVRF(&sb, v)
+	}
+	if c.BFD != nil {
+		renderBFD(&sb, *c.BFD)
+	}
+	if c.LDP != nil {
+		renderLDP(&sb, *c.LDP)
+	}
+	if c.PIM != nil {
+		renderPIM(&sb, *c.PIM)
 	}
 	return sb.String(), nil
 }
@@ -269,6 +474,10 @@ func renderBGP(sb *strings.Builder, b BGPSession) {
 	fmt.Fprintf(sb, "router bgp %d\n", b.LocalAS)
 	if b.RouterID != "" {
 		fmt.Fprintf(sb, " bgp router-id %s\n", b.RouterID)
+	}
+	if b.EBGPPolicyNo {
+		// FRR 10.x syntax: the no-form disables the policy requirement.
+		sb.WriteString(" no bgp ebgp-requires-policy\n")
 	}
 	ns := append([]Neighbor(nil), b.Neighbors...)
 	sort.Slice(ns, func(i, k int) bool { return ns[i].Address < ns[k].Address })
@@ -309,6 +518,9 @@ func renderBGP(sb *strings.Builder, b BGPSession) {
 			}
 		}
 		sb.WriteString(" exit-address-family\n")
+	}
+	if b.EVPN != nil {
+		renderEVPN(sb, b.EVPN, ns)
 	}
 	// Neighbors at the bgp level (only non-AF
 	// settings that FRR 10.x still honours).
@@ -426,6 +638,20 @@ func (m *Manager) Set(c Config) error {
 		m.history = m.history[len(m.history)-MaxLifecycle:]
 	}
 	return nil
+}
+
+// WantsDaemon reports whether the current config
+// declares the daemon d. The runtime uses it to decide
+// which FRR daemons to start through the launcher.
+func (m *Manager) WantsDaemon(d Daemon) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, x := range m.config.Daemons {
+		if x == d {
+			return true
+		}
+	}
+	return false
 }
 
 // Render returns the rendered config text.

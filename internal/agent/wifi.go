@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"github.com/CrazyDuckLab/DuckOS/internal/identity"
 	"net/http"
 	"strings"
 	"time"
@@ -64,10 +65,36 @@ func (h *Handler) ServeWifi(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), WifiTimeout)
 	defer cancel()
+	if control, ok := host.(*WifiControlHost); ok {
+		if control.Access == nil {
+			problem(w, 503, "wifi_unauthorized_surface")
+			return
+		}
+		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if _, err := control.Access.Authorize(token, identity.Observe); err != nil {
+			problem(w, 403, "forbidden")
+			return
+		}
+	}
 	st, err := host.Wifi(ctx)
 	if err != nil {
 		problem(w, 503, "wifi_unavailable")
 		return
+	}
+	if control, ok := host.(*WifiControlHost); ok && control.Access != nil {
+		_, err := control.Access.Authorize(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), identity.ConfigureNetwork)
+		st.PlanEditable = err == nil
+	}
+	if h.wifiApply != nil {
+		tx, window, err := h.wifiApply.Transaction()
+		if err == nil {
+			st.Transaction = tx
+			st.ConfirmWindow = window
+			st.ApplyAvailable = true
+		}
+	}
+	if control, ok := host.(*WifiControlHost); ok {
+		st.Bridges = control.bridgeList()
 	}
 	if err := st.Topology.Valid(); err != nil && len(st.Topology.APs) > 0 {
 		problem(w, 503, "wifi_invalid")

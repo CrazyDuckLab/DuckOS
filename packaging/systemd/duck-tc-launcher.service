@@ -1,0 +1,41 @@
+[Unit]
+Description=DuckOS scoped tc launcher
+Documentation=file:///usr/share/doc/duckos/README.md
+After=duck-agent.service
+PartOf=duck-agent.service
+
+[Service]
+Type=simple
+ExecStart=/opt/duckos/current/bin/duck-tc-launcher --listen /run/duckos-agent/tc-launcher.sock --agent-uid=0
+Restart=on-failure
+RestartSec=2s
+StartLimitBurst=10
+StartLimitIntervalSec=60
+
+# Privilege model: exactly CAP_NET_ADMIN over the allow-listed tc
+# surface (owned qdisc handles, canonical links). The launcher
+# re-validates every argv element server-side.
+User=root
+Group=root
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RuntimeDirectory=
+ReadWritePaths=/run/duckos-agent
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

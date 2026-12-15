@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -74,6 +75,12 @@ func TestQoSLinuxApplyInNetns(t *testing.T) {
 	}
 	if _, err := exec.LookPath("ip"); err != nil {
 		t.Skip("ip(8) is not available")
+	}
+	// ip netns add needs mount --make-shared on /run/netns: run via
+	// the rootless isolation runner (mapped root in a user namespace)
+	// or as real root (scripts/check-privileged.sh).
+	if os.Getuid() != 0 {
+		t.Skip("namespace tests require the verified rootless isolation runner or root")
 	}
 	nsA := uniqueName("qosA")
 	nsB := uniqueName("qosB")
@@ -148,6 +155,9 @@ func TestQoSLinuxFQCoDelOnEgress(t *testing.T) {
 	}
 	if _, err := exec.LookPath("ip"); err != nil {
 		t.Skip("ip(8) is not available")
+	}
+	if os.Getuid() != 0 {
+		t.Skip("namespace tests require the verified rootless isolation runner or root")
 	}
 	nsA := uniqueName("qosC")
 	nsB := uniqueName("qosD")

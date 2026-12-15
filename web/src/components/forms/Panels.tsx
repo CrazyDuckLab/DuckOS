@@ -1,3 +1,5 @@
+import { useLocale } from "../../i18n/useLocale";
+import { uiLabel } from "../../i18n/v4-strings";
 /**
  * DuckOS V1 — explainability & evidence panels.
  *
@@ -101,12 +103,13 @@ export function RuntimeEvidencePanel({
   rows: EvidenceRow[];
   observedAt?: string;
 }) {
+  const locale = useLocale();
   return (
     <div className="v1-evidence">
       {title && <strong className="v1-fs-sm">{title}</strong>}
       {rows.map((r) => (
         <div className="ev-row" key={r.key}>
-          <span className="ev-key">{r.key}</span>
+          <span className="ev-key">{uiLabel(locale, r.key)}</span>
           <span className={`ev-val ${r.mono ? "v1-mono" : ""}`}>
             {r.value}
             {r.observed && (
@@ -122,7 +125,7 @@ export function RuntimeEvidencePanel({
       ))}
       {observedAt && (
         <div className="ev-row">
-          <span className="ev-key">observed</span>
+          <span className="ev-key">{uiLabel(locale, "observed")}</span>
           <span className="ev-val v1-mono v1-fs-xs">{observedAt}</span>
         </div>
       )}

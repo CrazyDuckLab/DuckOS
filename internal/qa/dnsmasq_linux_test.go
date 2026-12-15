@@ -5,7 +5,7 @@
 //
 // §11 — DHCP / DNS real failure testing
 //
-// dnsmasq 2.91 is installed on duck-dev-01. We run it as
+// dnsmasq 2.91 is installed on duck-lab-a. We run it as
 // the actual server inside an isolated network namespace
 // and exercise:
 //   - DHCP lease allocation (real DORA)
@@ -130,6 +130,9 @@ dhcp-option=6,10.150.0.2
 		"-q", // log queries
 		"--log-facility=-",
 		"--user=root",
+		"--group=root",
+		"--keep-in-foreground", // the fixture PID owns the daemon and its logs
+
 	)
 	dnscmd.Stdout = logFile
 	dnscmd.Stderr = logFile
@@ -261,6 +264,9 @@ addn-hosts=` + hostsPath + `
 		"-q",
 		"--log-facility=-",
 		"--user=root",
+		"--group=root",
+		"--keep-in-foreground", // the fixture PID owns the daemon and its logs
+
 	)
 	dnscmd.Stdout = logFile
 	dnscmd.Stderr = logFile

@@ -6,6 +6,8 @@
  * typed BGP/OSPF/BFD/... payloads.
  */
 import { useEffect, useState } from "react";
+import { v4t, uiLabel } from "../i18n/v4-strings";
+import { useLocale } from "../i18n/useLocale";
 import { APIClient, type FetchResult } from "../api/client";
 import { type Messages } from "../i18n/messages";
 import { type PageMeta } from "../pages/registry";
@@ -31,6 +33,7 @@ export function RoutingPage({
   bundle: Messages;
   client: APIClient;
 }) {
+  const locale = useLocale();
   const [result, setResult] = useState<FetchResult<Overview> | null>(null);
   const [query, setQuery] = useState("");
   const [family, setFamily] = useState<"all" | "ipv4" | "ipv6">("all");
@@ -132,9 +135,11 @@ export function RoutingPage({
               className="v1-select"
               value={family}
               onChange={(e) => setFamily(e.target.value as typeof family)}
-              aria-label="Family"
+              aria-label={uiLabel(state.locale, "Family")}
             >
-              <option value="all">All families</option>
+              <option value="all">
+                {uiLabel(state.locale, "All families")}
+              </option>
               <option value="ipv4">IPv4</option>
               <option value="ipv6">IPv6</option>
             </select>
@@ -142,9 +147,11 @@ export function RoutingPage({
               className="v1-select"
               value={protocol}
               onChange={(e) => setProtocol(e.target.value)}
-              aria-label="Protocol"
+              aria-label={uiLabel(state.locale, "Protocol")}
             >
-              <option value="all">All protocols</option>
+              <option value="all">
+                {uiLabel(state.locale, "All protocols")}
+              </option>
               {protocols.map((p) => (
                 <option key={p} value={p}>
                   {p}
@@ -152,7 +159,12 @@ export function RoutingPage({
               ))}
             </select>
             <span className="v1-subtle v1-fs-xs">
-              {filtered.length} of {data.routes.length}
+              {v4t(
+                locale,
+                "chrome.ofTotal",
+                filtered.length,
+                data.routes.length,
+              )}
             </span>
           </>
         }
@@ -174,6 +186,46 @@ export function RoutingPage({
           });
         }}
       />
+
+      {/* VPN failure policy — the modes the policy compiler renders.
+       * Explainer only: policy rules are part of the network
+       * candidate (Safe Apply), and no half-functional editor is
+       * shown for them. */}
+      <section className="v4-card" aria-label={v4t(locale, "policy.title")}>
+        <div className="v4-card-head">
+          <h3>{v4t(locale, "policy.title")}</h3>
+        </div>
+        <div className="v4-grid-3">
+          <article className="v4-stat">
+            <div className="v4-stat-label">
+              {v4t(locale, "policy.failClosed")}
+            </div>
+            <p className="v4-mute">{v4t(locale, "policy.failClosedHint")}</p>
+            <span className="v4-status-pill" data-tone="ok">
+              {v4t(locale, "policy.default")}
+            </span>
+          </article>
+          <article className="v4-stat">
+            <div className="v4-stat-label">{v4t(locale, "policy.block")}</div>
+            <p className="v4-mute">{v4t(locale, "policy.blockHint")}</p>
+          </article>
+          <article className="v4-stat">
+            <div className="v4-stat-label">
+              {v4t(locale, "policy.fallback")}
+            </div>
+            <p className="v4-mute">{v4t(locale, "policy.fallbackHint")}</p>
+            <p
+              className="v4-banner"
+              role="note"
+              data-kind="warn"
+              style={{ marginTop: 8 }}
+            >
+              {v4t(locale, "policy.fallbackLeak")}
+            </p>
+          </article>
+        </div>
+        <p className="v4-mute">{v4t(locale, "policy.whereConfigured")}</p>
+      </section>
     </PageFrame>
   );
 }

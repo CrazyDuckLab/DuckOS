@@ -15,8 +15,10 @@ package ddns
 
 import (
 	"errors"
+	"net/netip"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -188,25 +190,31 @@ func (m *Manager) CanEnableForPublicIP(recordID, publicIP string) bool {
 	if !r.CGNATAware {
 		return true
 	}
-	return !isWellKnownCGNAT(publicIP)
+	return !IsWellKnownCGNAT(publicIP)
 }
 
-// isWellKnownCGNAT is a conservative
-// heuristic. Real CGNAT detection is a
-// network measurement; this helper only
-// filters obvious reserved ranges so the
-// operator gets a visible warning.
-func isWellKnownCGNAT(ip string) bool {
-	// 100.64.0.0/10 is the CGNAT reserved
-	// range per RFC 6598.
-	if len(ip) < 7 {
+// cgnatPrefix is the RFC 6598 shared address space 100.64.0.0/10
+// (100.64.0.0 through 100.127.255.255).
+var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+
+// IsWellKnownCGNAT is a conservative classification helper. Real CGNAT
+// detection is a network measurement; this helper only filters the
+// reserved shared address space so the operator gets a visible
+// warning. The address is parsed typed and membership is prefix-based:
+// a malformed or IPv6 input is simply not CGNAT (never a panic, never a
+// confirmed public-address claim — the callers validate the input
+// honestly before this classification), and a v4-mapped IPv6 address
+// classifies by its IPv4 value.
+func IsWellKnownCGNAT(ip string) bool {
+	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
+	if err != nil {
 		return false
 	}
-	if ip[:8] == "100.64.0." || ip[:8] == "100.127." {
-		return true
+	if addr.Is4In6() {
+		addr = addr.Unmap()
 	}
-	if len(ip) >= 8 && ip[:7] == "100.64." {
-		return true
+	if !addr.Is4() {
+		return false
 	}
-	return false
+	return cgnatPrefix.Contains(addr)
 }
