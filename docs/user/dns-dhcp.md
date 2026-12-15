@@ -1,29 +1,19 @@
-# DNS and DHCP
+# DHCP and DNS
 
-DuckOS uses **dnsmasq** as the local DNS and DHCP service. The DNS and
-DHCP service runs under a dedicated non-login identity
-(`duck-dnsmasq`) with a strict sandbox.
+DHCP tells a client which address, gateway and DNS server to use. DNS answers questions about names. Check them separately when a device joins the network but cannot reach a service by name.
 
-## Concepts
+## Give clients an address
 
-- **Readiness marker** — the DNS and DHCP service writes a readiness
-  marker (`/run/duckos-agent/network-ready`) only after it has
-  validated its configuration. Downstream services must wait for
-  this marker.
-- **DHCP scopes** — each scope is a separate DNS / DHCP configuration
-  bound to a LAN or VLAN. The scopes are owned by the DNS service.
-- **DNS resolvers** — each LAN can specify the upstream resolvers.
-  DuckOS does not silently override.
+In Full mode, open **Services** and find DHCP. Select the client LAN and choose an address pool inside its subnet. Keep the router’s address and any static addresses outside the pool. Check whether another DHCP server already serves that segment.
 
-## What the V1 beta does
+For example, on `192.168.10.0/24` with the router at `192.168.10.1`, you could reserve `192.168.10.100` through `192.168.10.199` for clients. Review the change and follow the [confirmation steps](safe-apply.md) shown by the panel.
 
-- Renders observed DHCP leases and DNS configuration.
-- Validates a candidate scope against the canonical model.
+Renew the lease on a client. Check its address, gateway and DNS server. If the client got an unexpected address, check which server answered.
 
-## What the V1 beta does NOT do
+## Check a local DNS record
 
-- It does not yet edit DHCP scopes through the public UI.
+Add a name and address in the DNS editor. After you confirm, query the router directly from a LAN client. For example, if you added `printer.home.arpa` on the network above, try `dig @192.168.10.1 printer.home.arpa`. Compare the answer with the address you saved.
 
-See [`docs/network-understanding.md`](../network-understanding.md) and
-[`docs/route-compilation.md`](../route-compilation.md) for the
-underlying model.
+If a direct query works but the application still fails, check the client’s configured DNS server and cached answers.
+
+[LAN and VLAN](lan-vlan.md) · [Diagnostics](doctor-and-diagnostics.md)

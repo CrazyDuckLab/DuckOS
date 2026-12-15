@@ -1,25 +1,15 @@
-# DuckOS V1 — User Guide
+# DuckOS 1.0.1 user guide
 
-This directory is the human-facing user guide for the DuckOS v1.0.0.
-It focuses on what each area does, the common workflow, the key
-concepts, the warnings, and the related pages.
+[На русском](quick-start-ru.md) · [Screenshots](../assets/screenshots/README.md)
 
-The guide is intentionally concise. Use [`docs/architecture.md`](../architecture.md)
-and [`docs/architecture/adr/`](../adr/) for design rationale, and
-[`docs/security-model.md`](../security-model.md) for the safety invariants.
+## First connection
 
-[Краткое руководство на русском языке](quick-start-ru.md)
+1. [Install DuckOS](../install.md) on a fresh Debian 13 machine.
+2. [Open the dashboard](getting-started.md) through SSH and create the Owner account.
+3. In [Full mode](full-mode.md), find the interface that carries your SSH session. Keep console access while you configure the other ports.
+4. Use [Easy mode](easy-mode.md) to check connected devices. Read [Safe Apply](safe-apply.md) before changing an address or route remotely.
 
-## Reading order for a new administrator
-
-1. [Getting started](getting-started.md) — first boot, finding DuckOS on
-   the network, opening the UI, Owner enrollment.
-2. [Easy Mode](easy-mode.md) — the simplified, single-page dashboard.
-3. [Full Mode](full-mode.md) — the dense, by-domain pages.
-4. [Safe Apply](safe-apply.md) — every change that touches the network
-   goes through this. Read this before making any non-trivial change.
-
-## By-area guides
+## Network and system settings
 
 | Topic                | Guide                                     |
 |----------------------|-------------------------------------------|
@@ -41,19 +31,6 @@ and [`docs/architecture/adr/`](../adr/) for design rationale, and
 | Recovery basics      | [recovery.md](recovery.md)                |
 | Troubleshooting      | [troubleshooting.md](troubleshooting.md)  |
 
-## Caveats
+## If something goes wrong
 
-This guide describes the **V1 beta** as it exists today. Many areas
-listed below are partially implemented; the guide is honest about which
-controls work end-to-end and which are gated behind the
-qualification/activation gates. See [`docs/beta-limitations.md`](../beta-limitations.md)
-and the [release notes](../release-notes.md) for the current
-state.
-
-The guide uses the same product terminology as the UI. Words like
-"Easy Mode", "Full Mode", "Safe Apply", "Inspector", "Doctor", "Owner"
-have the same meaning in the UI as in this document.
-
-If the UI and this guide disagree, **the UI and the source are
-authoritative**. File an issue against this guide rather than editing
-it silently.
+If SSH still works, reopen the panel and look up the operation in the journal. If you have lost access, use the console and follow the [recovery guide](recovery.md). Include the version and the first error message in any [support request](../../SUPPORT.md).

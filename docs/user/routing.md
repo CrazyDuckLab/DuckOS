@@ -1,32 +1,17 @@
 # Routing
 
-DuckOS renders observed routes plus a canonical model of the desired
-routing state. The **Routes** page is in Full Mode under **Network**
-→ **Routing**.
+In Full mode, open **Routing**. Start with the destination address and the source of the traffic. A router and a laptop behind it can use different routes to the same destination.
 
-## Concepts
+## Trace a route
 
-- **Main table** — the kernel's main routing table. DuckOS does not
-  modify the main table directly.
-- **Private route tables** — DuckOS maintains policy-routing tables
-  (`10000`, `10001`, ...) that select based on source address. Each
-  private table may include a default route.
-- **Source-based policy** — a policy rule that selects a private
-  table by source prefix. The combination of policy rules + private
-  tables implements source-based routing.
-- **Scoped reload** — DuckOS reloads only the interfaces in the
-  scoped set on a Safe Apply; the management anchor is always kept
-  out of the scoped set.
+Find the matching prefix. Check the next hop and outgoing interface. If the route looks right but the client takes a different path, check the policy rules and the routing table that applies to that client.
 
-## What the V1 beta does
+For a static route, check that the next hop is reachable on the selected link. Review the change and keep the management path open while you test.
 
-- Renders the observed routing state against the live system.
-- Validates a candidate against the canonical model.
+## Check a BGP change
 
-## What the V1 beta does NOT do
+After editing a neighbor, check the peer address and remote AS. When the panel asks for confirmation, review the change before the deadline. After confirmation, check the neighbor state and look for the advertised prefix on the other router.
 
-- It does not yet write private routes through the public UI.
+An **Established** session means the peers are connected. To check forwarding, send traffic from a client and verify the return route. If a prefix is missing, compare the advertised network and the route maps at both ends.
 
-See [`docs/route-compilation.md`](../route-compilation.md) for the
-deterministic renderer and [`docs/architecture.md`](../architecture.md)
-for the data model.
+[WAN](wan.md) · [Safe Apply](safe-apply.md) · [Route compilation](../route-compilation.md)

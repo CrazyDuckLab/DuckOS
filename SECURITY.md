@@ -1,40 +1,12 @@
 # DuckOS security policy
 
-Beta.4 preserves the accepted Xray Center security checkpoint and the UID-0 /
-zero-capability Agent model. The owner explicitly accepted B4-04 on 2026-10-30.
-UID 0 retains residual access to root-owned files: zero capabilities do not
-make this a non-root sandbox. See [beta.4 qualification](docs/qualification-beta4.md).
-
-> **Beta.3 security baseline:** the nft privilege-boundary fixes F1–F8 are
-> present in the qualified Router Core. The Agent is UID 0 with zero effective
-> capabilities, not a non-root process. The separate nft launcher holds only
-> CAP_NET_ADMIN. See [qualification and limits](docs/qualification-beta3-final.md).
-
-This page covers the supported versions of DuckOS, the current
-implementation-level security model at a high level, and how to
-report a vulnerability. The detailed trust boundaries, threat model,
-and engineering controls are in [`docs/security-model.md`](docs/security-model.md).
+Please [report suspected vulnerabilities privately](#reporting-a-vulnerability). For the implementation and trust boundaries, see the [security model](docs/security-model.md).
 
 ## Supported versions
 
-| Version | Supported |
-|---|---|
-| `v0.1.0-beta.3` (prerelease candidate; support upon publication) | **Best-effort community support** during the public beta. Security-relevant fixes land in the next beta or stable. See [`docs/beta-limitations.md`](docs/beta-limitations.md) for what is and is not wired to live data in this beta. |
-| Source code at any commit | Not a supported release. Use the qualified artifact only. |
-| Internal / unlabelled builds | Not supported. |
+Use the [current release](https://github.com/CrazyDuckLab/DuckOS/releases/latest) and include the exact installed version in reports. Community support is best effort. There is no guaranteed response time or formal security certification. Unlabelled builds and arbitrary source commits are outside release support.
 
-The qualifier "best-effort community support" means there is **no
-service-level agreement, no formal security certification, and no
-public security response timeline** for the public beta. A
-vulnerability found today will be addressed in the next planned
-release. Use the installation and recovery guides; never deploy
-this beta as a production gateway.
-
-## Current security model (summary)
-
-The detailed model is in
-[`docs/security-model.md`](docs/security-model.md). This section is
-the high-level, public-facing summary.
+The Agent runs as UID 0 with zero effective Linux capabilities. It still has access to root-owned files. The [beta.4 report](docs/qualification-beta4.md) records the historical review of that decision. The separate nftables launcher holds CAP_NET_ADMIN.
 
 ### Management binding
 
@@ -43,10 +15,10 @@ the high-level, public-facing summary.
 - The privileged Agent (`duck-agent`) does **not** expose a routable
   listener. It communicates with the Engine over a Unix-domain
   socket at `/run/duckos-agent/agent.sock`.
-- A V1 beta administrator reaches the dashboard by opening an SSH
+- An administrator reaches the dashboard by opening an SSH
   local-forward (`ssh -L 8080:127.0.0.1:8080 <user>@<duckos-ip>`)
   and visiting `http://127.0.0.1:8080` in the browser. There is no
-  direct LAN HTTPS / mDNS / DNS-SD onboarding in this beta.
+  direct LAN HTTPS / mDNS / DNS-SD onboarding during setup.
 
 ### Identity and authentication
 
@@ -58,10 +30,8 @@ the high-level, public-facing summary.
   After enrollment the bootstrap token cannot enroll another Owner.
 - The session token is held in `sessionStorage` and expires
   automatically. Closing the browser ends the session.
-- There is **no** built-in MFA, passkey, or WebAuthn support in this
-  beta. The Owner password is the only factor.
-- Owner reset exists in the source-built CLI, which is not installed by the
-  beta.3 archive. Follow [CLI availability](docs/cli-api.md) and the recovery
+- There is **no** built-in MFA, passkey, or WebAuthn support in this release. The Owner password is the only factor.
+- Owner reset is available through the installed CLI. Follow [CLI availability](docs/cli-api.md) and the recovery
   guide; stop the API before offline recovery. It is logged in the audit log.
 
 ### Privilege separation
@@ -89,19 +59,11 @@ Linux kernel + systemd + networkd + nftables + dnsmasq + frr + WireGuard + Xray
 - The Linux adapters are the only path that mutates `/etc`, kernel
   state, network configuration, or service lifecycle.
 
-Historical laboratory topology remains reachable in old Git objects; removing
-runtime reports from this snapshot does not erase that history. No active
-credential compromise is established by the topology finding. Publication
-requires explicit owner acceptance of residual historical disclosure.
+Treat historical lab credentials as public. Replace any credentials reused elsewhere. Removing a file from the current branch leaves earlier versions in Git history.
 
 ### Safe Apply and rollback
 
-Every change that touches the network or system goes through
-**Safe Apply**: a durable journal, an independent confirmation
-watchdog, and an automatic rollback path if health fails before,
-during, or after the change. Auto-confirm does not exist. See
-[`docs/user/safe-apply.md`](docs/user/safe-apply.md) and
-[`docs/architecture.md`](docs/architecture.md).
+For operations that offer **Safe Apply**, the journal records the result. If confirmation expires, the watchdog attempts to restore the previous settings. Review [Safe Apply](docs/user/safe-apply.md) before remote changes and keep console access.
 
 A Safe Apply candidate that would orphan the management session is
 rejected at validate, before the guard is installed. There is no
@@ -136,8 +98,7 @@ See [`docs/user/recovery.md`](docs/user/recovery.md).
 Please report suspected vulnerabilities **privately**, not in a
 public issue or discussion.
 
-The preferred private reporting route, once the public repository
-is live, is **GitHub Private Vulnerability Reporting**:
+Use **GitHub Private Vulnerability Reporting** when available.
 
 1. On the public DuckOS repository, open the **Security** tab.
 2. Click **Report a vulnerability** to open a private advisory
@@ -172,14 +133,13 @@ reports in the next planned release notes unless the reporter opts out.
 
 ## Limitations of this security policy
 
-- The V1 beta is a beta. It is not a certified product. It has **no**
+- DuckOS has no
   formal security review, **no** CVE assignment process, **no**
   public security-response SLA, **no** bug-bounty program.
 - The risk model assumes the host Debian system is otherwise
   up-to-date, that the SSH path to the device is authentic, and
   that the management workstation is trusted.
-- The Owner password is the only authentication factor in this
-  beta. Treat it as a high-value secret.
+- The Owner password is the only authentication factor in this release. Treat it as a high-value secret.
 - Anti-lockout guards protect the management session, but a
   destructive configuration error can still be made by an
   authenticated Owner. Safe Apply's confirmation window is the
@@ -188,13 +148,13 @@ reports in the next planned release notes unless the reporter opts out.
 
 ## Related documentation
 
-- [`docs/security-model.md`](docs/security-model.md) — detailed trust
+- [`docs/security-model.md`](docs/security-model.md). detailed trust
   boundaries and threat model.
-- [`docs/user/safe-apply.md`](docs/user/safe-apply.md) — Safe Apply
+- [`docs/user/safe-apply.md`](docs/user/safe-apply.md). Safe Apply
   lifecycle.
-- [`docs/user/recovery.md`](docs/user/recovery.md) — recovery
+- [`docs/user/recovery.md`](docs/user/recovery.md). recovery
   primitives.
-- [`docs/update-system.md`](docs/update-system.md) — update
+- [`docs/update-system.md`](docs/update-system.md). update
   signature verification.
 - [`docs/privacy-network-egress.md`](docs/privacy-network-egress.md)
-  — what network traffic the installed service generates.
+ . what network traffic the installed service generates.

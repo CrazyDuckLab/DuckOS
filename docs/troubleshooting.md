@@ -1,7 +1,7 @@
 # Troubleshooting
 
 Start with the exact commit, artifact BUILD-INFO, architecture and
-[installation preflight](install.md). DuckOS is not a supported production router.
+[installation preflight](install.md). Keep console access while diagnosing connection problems.
 
 ## Build or installation failure
 
@@ -21,8 +21,7 @@ around local authentication or administrative forwarding.
 
 The [preview API](../shared/api/network-preview.md) is not an apply endpoint.
 Unsupported configurations are refused. Preview success does not prove Linux
-ownership, daemon readiness or connectivity. Do not execute preview output by
-hand on a production gateway; full network activation remains gated.
+ownership, daemon readiness or connectivity. Use the editor for the affected service to apply changes.
 
 ## Reports
 
@@ -32,7 +31,7 @@ subscription URLs/tokens. Security-sensitive reports follow
 [SECURITY.md](../SECURITY.md), not public issues. Doctor provides deterministic findings; automatic support bundles are not
 required for reporting.
 
-## Beta.2 launcher startup
+## Launcher startup
 
 Check `duck-agent`, `duck-api`, `duck-frr-launcher` and `duck-wg-launcher`
 with systemctl and bounded journal output. `/run/duckos-agent` must be
@@ -41,5 +40,4 @@ Do not unmask competing daemons to work around launcher startup. Agent effective
 capabilities should be zero and the WireGuard launcher CAP_NET_ADMIN only.
 FRR refusal with missing zebra/bgpd is not proof of functioning BGP routing.
 
-Beta.2 installation is fresh-install-only; existing-state refusal is not a
-supported upgrade path. Preserve evidence and consult [installation](install.md).
+The installer requires a fresh host. It stops if it finds an existing installation. Preserve evidence and consult [installation](install.md).

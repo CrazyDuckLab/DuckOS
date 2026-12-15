@@ -1,31 +1,9 @@
 # Xray
 
-DuckOS exposes Xray in Full Mode under **VPN** → **Xray**.
-Beta.2 bundles xray-core **26.3.27** and qualified real VLESS/TLS and
-VLESS/REALITY client data-plane traffic on AMD64. Credentials and keys use
-Vault-backed materialization. Empty inbound renders stop the daemon rather
-than reporting an active listener. See [beta limitations](../beta-limitations.md).
+Open **VPN → Xray Servers** in Full mode. Check the listener address and port, then find the relevant user. In **Xray Center**, compare the configured settings with the running service.
 
-## Concepts
+An inbound accepts connections. An outbound determines how traffic leaves the router. If a client connects but cannot reach its destination, check both sides of that path. With no inbound configured, the service can be stopped.
 
-- **Inbound** — the inbound listener.
-- **Outbound** — the upstream proxy configuration.
-- **Routing rules** — per-domain routing rules that decide which
-  outbound to use.
-- **Subscription** — a subscription provider URL. The subscription
-  URL is a credential and is treated as a secret.
+DuckOS ships with Xray Core. A subscription URL can grant access to client settings. Keep it private along with passwords, private keys, shared links and QR codes. When reporting a problem, include the DuckOS version and a redacted error message.
 
-## Workflow
-
-1. Open **Xray** in Full Mode.
-2. Confirm the inbound and outbound configuration.
-3. Add or update routing rules.
-4. Use the supported apply flow and verify observed runtime state.
-
-## Secrets
-
-Subscription URLs and credentials live in the encrypted vault. They
-are never displayed in plain text. QR codes that embed subscription
-URLs are redacted.
-
-See [`docs/security-model.md`](../security-model.md).
+[Diagnostics](doctor-and-diagnostics.md) · [Security model](../security-model.md)

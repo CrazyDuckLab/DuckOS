@@ -1,9 +1,9 @@
-# DuckOS v1.0.0 platform matrix
+# DuckOS v1.0.1 platform matrix
 
 | Debian 13 target | Package | Environment |
 | --- | --- | --- |
 | x86-64 | amd64 | Two VMs and isolated Debian systems |
-| AArch64 | arm64 | Cross-build, integrity verification and QEMU user-mode tests |
+| AArch64 | arm64 | Debian 13 ARM64 VM, package verification and startup checks |
 | ARMv7 hard-float | armv7 | Cross-build, integrity verification and QEMU user-mode tests |
 
 Use a host with systemd and kernel support for the chosen networking functions. Wi-Fi and LTE depend on the adapter, driver and firmware. Hardware testing is welcome.

@@ -1,23 +1,23 @@
-# DuckOS v1.0.0
+# DuckOS 1.0.1
 
-A local networking platform for Debian 13. Manage interfaces, routes, tunnels and DNS from the same web panel, with a CLI and authenticated API for automation.
+On some machines, WireGuard tried to start before the agent had created its working directory. The web panel could open while WireGuard was still restarting. The agent now prepares that directory before systemd starts the launcher.
 
-## Highlights
+The installer also starts the route, traffic control and link services immediately. It checks all eight services, six launcher sockets and the authenticated API before it reports success.
 
-- Switch between Easy and Full modes, collapse navigation to seven icons and find a setting with keyboard search.
-- Inspect an operation before applying it, reconnect to pending changes and verify the outcome in the journal.
-- Manage WireGuard peers, check external tunnel status, preview a QoS plan and control FRR routing.
-- Configure DHCP and DNS, and serve IPv6 router advertisements for delegated LAN prefixes.
-- Install a self-contained web bundle and the matching DuckOS executables from one architecture-specific archive.
+## Install on Debian 13
 
-## Test coverage
+Run this in Bash on a fresh machine with systemd, curl and console access. Check the hostname before you type `yes`. The [script](https://github.com/CrazyDuckLab/DuckOS/blob/main/get.sh) installs dependencies, enables systemd-networkd and takes over startup for FRR and WireGuard.
 
-The AMD64 network campaign used two Debian 13 VMs. It covered client-to-client WireGuard traffic, bidirectional TCP checksums, UDP replies, BGP and host-to-host VXLAN. An isolated pair of DuckOS systems sharing a Linux kernel carried tagged VLAN 10 and 20 traffic after startup with preconfigured state. A Linux client learned an IPv6 address from a router advertisement using a supplied test prefix. ARM64 and ARMv7 CLI and selected test cases ran under QEMU user-mode emulation.
+```bash
+curl -fsSL https://raw.githubusercontent.com/CrazyDuckLab/DuckOS/main/get.sh | sudo bash
+```
 
-**Hardware tests welcome** for Wi-Fi and LTE. Share the device model, driver and Debian version without credentials, private keys or identifying network data.
+The command follows the current release. To install this exact version by hand, [verify the 1.0.1 archive](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.1/docs/install.md#manual-installation). For an existing installation, see [updates and rollback](https://github.com/CrazyDuckLab/DuckOS/blob/main/docs/user/updates-and-rollback.md). Do not clear the router’s configuration to force a fresh install.
 
-## Installation
+## На русском
 
-Choose one archive for a fresh Debian 13 system. Verify it against SHA256SUMS and follow the [installation guide](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.0/docs/install.md). The archives are fresh-install packages. Signed OTA updates use a separate format and trust configuration.
+В версии 1.0.0 панель иногда открывалась раньше, чем запускался WireGuard. Теперь агент заранее создаёт нужный каталог. После установки можно сразу настраивать маршруты, интерфейсы и ограничение скорости. Перезагрузка для этого не нужна.
 
-[Русское руководство](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.0/docs/user/quick-start-ru.md) · [User guide](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.0/docs/user/README.md)
+[Первый вход и настройка](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.1/docs/user/quick-start-ru.md) · [Инструкция со снимками экрана](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.1/DuckOS-guide-RU.html)
+
+[Platform coverage](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.1/docs/compatibility.md) · [Previous release](https://github.com/CrazyDuckLab/DuckOS/releases/tag/v1.0.0)

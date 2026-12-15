@@ -20,9 +20,7 @@ bash -c 'source scripts/env.sh; CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -
 For ARM64 use `GOARCH=arm64`; for ARMv7 use `GOARCH=arm GOARM=7`.
 Transfer the resulting executable to the matching Linux host through your
 administrator-controlled channel. Invoke it by its explicit path and inspect
-`--help` and subcommand help before use. This is a source-build workflow, not an
-additional official beta.2 download asset. Offline `owner reset` requires root
-and a stopped API; it deletes the Owner and preserves a backup.
+`--help` and subcommand help before use. The release archive already contains the CLI. Offline `owner reset` requires root and a stopped API. It deletes the Owner and preserves a backup.
 
 ## Public API
 

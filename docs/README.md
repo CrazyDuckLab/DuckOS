@@ -1,4 +1,4 @@
-# DuckOS v1.0.0
+# DuckOS v1.0.1
 
 - [Installation](install.md) and [release notes](release-notes.md)
 - [User guide](user/README.md) · [Руководство на русском](user/quick-start-ru.md)

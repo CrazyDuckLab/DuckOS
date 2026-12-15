@@ -1,4 +1,4 @@
-# DuckOS v1.0.0 · Gallery
+# DuckOS v1.0.1 · Gallery
 
 ## Full mode
 

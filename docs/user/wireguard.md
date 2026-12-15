@@ -1,39 +1,17 @@
-# WireGuard tunnels
+# WireGuard
 
-DuckOS exposes WireGuard in Full Mode under **VPN** → **WireGuard**.
-Beta.2 uses a separate privileged launcher with CAP_NET_ADMIN only, while
-`duck-agent` has zero Linux capabilities. Two simultaneous tunnels were
-qualified between two AMD64 nodes, including real traffic and restart recovery.
-Native `wg-quick@.service` is masked to avoid competing lifecycle ownership.
-See [beta limitations](../beta-limitations.md) for platform evidence limits.
+In Full mode, open **VPN → WireGuard Servers** to check the tunnel address and listening port. **WireGuard Peers / Exports** lists the devices and routers that can connect.
 
-## Concepts
+## Connect two sites
 
-- **Server** — a DuckOS-hosted WireGuard server that clients connect
-  to.
-- **Peer** — a client or upstream peer with its own public key.
-- **Endpoint** — the remote address and port the peer uses.
-- **Allowed IPs** — the IPv4/IPv6 prefixes routed into the tunnel
-  for that peer.
-- **Private key** — kept in the encrypted vault. Never exported in
-  clear.
+For each peer, check the public key, endpoint and allowed addresses. The allowed addresses on the office router should include the remote LAN. Check the reverse direction on the remote router. Avoid overlapping subnets.
 
-## Workflow
+Generate some traffic and look for a recent handshake. Then test from a computer on each LAN. If the routers can ping each other but clients cannot, check the routes back to both LANs and the forwarding rules.
 
-1. Open **WireGuard** in Full Mode.
-2. Confirm the server's address range, listen port, and DNS.
-3. Add or rotate peers as needed.
-4. Use the supported apply flow and verify observed runtime state.
+## Where did my tunnel go?
 
-## Xray
+**Other tunnels / NetBird** lists external services. It can be empty while DuckOS is running WireGuard. Use the WireGuard pages to check tunnels that DuckOS manages.
 
-DuckOS also exposes Xray. See [`xray.md`](xray.md) for that subsystem.
+The installer masks the native `wg-quick@.service` template. Starting a second manager for the same interface can change its settings. Keep private keys, preshared keys, client configurations and QR codes out of support requests.
 
-## Secrets
-
-WireGuard private keys are managed by the encrypted vault. They are
-not displayed in the UI, not logged, not part of any QR code that
-embeds the private key. Public keys and pre-shared keys are exported
-through the secret-export flow, with explicit audit logging.
-
-See [`docs/security-model.md`](../security-model.md).
+[Routing](routing.md) · [Firewall](firewall.md) · [Xray](xray.md)

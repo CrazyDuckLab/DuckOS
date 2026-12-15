@@ -1,30 +1,15 @@
 # Firewall
 
-DuckOS uses **nftables** as the firewall backend. The **Firewall** page
-in Full Mode shows the observed firewall state and the canonical model.
+DuckOS manages its rules in the `inet duckos` nftables table. In Full mode, open **Security → Firewall Rules**. Start with the direction of the traffic.
 
-## Concepts
+| Traffic | Chain |
+| --- | --- |
+| A laptop connects to the router itself | `input` |
+| A device on one LAN connects to another LAN through the router | `forward` |
+| A service on the router opens a connection | `output` |
 
-- **Tables** — DuckOS owns the `inet duckos` table.
-- **Chains** — `input`, `forward`, `output`, plus the
-  `duckos_apply_guard` chain that Safe Apply installs.
-- **Forwarding guard** — the temporary chain that refuses to forward
-  non-drop traffic during a Safe Apply. The guard is what makes a
-  mid-Apply state safe by construction.
-- **Policy** — a small number of canonical chains. The system does
-  not invent arbitrary chains at runtime.
+Check the source, destination, protocol and rule order. Use a new connection to test a change. An existing session may keep working because the firewall already knows it.
 
-## Safe Apply integration
+During a network change, DuckOS can temporarily restrict forwarding. Check the [Safe Apply](safe-apply.md) status and journal before you troubleshoot a permanent rule. Keep console access and avoid editing the managed table by hand.
 
-Every firewall change goes through Safe Apply. The forwarding guard
-chain is installed at Apply start, the new rules are committed, the
-guard is released only after confirmation. If anything goes wrong,
-the snapshot taken at Apply start is restored.
-
-See [`safe-apply.md`](safe-apply.md) for the lifecycle and
-[`docs/architecture.md`](../architecture.md) for the firewall adapter.
-
-## What the V1 beta does NOT do
-
-- It does not yet write firewall rules through the public UI. The page
-  renders observed state.
+[Diagnostics](doctor-and-diagnostics.md) · [Recovery](recovery.md)

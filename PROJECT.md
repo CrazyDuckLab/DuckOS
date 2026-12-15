@@ -1,28 +1,12 @@
 # DuckOS
 
-## Project Goal
+DuckOS turns a Debian 13 machine into a router. The web panel runs on the machine, alongside the API and command-line tools. You can manage a home network, separate guest devices on a VLAN or connect offices over WireGuard without a cloud account.
 
-DuckOS is a local-first network operating platform for supported Debian systems.
-It combines routing, security, VPN connectivity, diagnostics and recoverable
-configuration in a coherent interface for homes, offices, hospitality networks,
-branch locations and edge nodes. Normal administration should not require a
-Linux shell. DuckOS is software above Debian, not a custom kernel or distribution.
+[Install DuckOS](docs/install.md) · [See the panel](docs/assets/screenshots/README.md) · [Read the user guide](docs/user/README.md)
 
-## Product Principles
+## Hardware
 
-- **One Repository**: source, schemas, packaging, tests and documentation evolve together.
-- **One DuckOS**: one configuration lifecycle, API, interface and update mechanism.
-- **Any Hardware**: capabilities and measured resources determine feature availability,
-  within the supported platform matrix; hardware does not create product forks.
-
-## Supported Targets
-
-- `amd64`
-- `arm64`
-- `armv7`, with ODROID XU4 as the minimum resource reference
-
-These are build targets, not a claim of completed runtime qualification.
-[Hardware support](docs/hardware-support.md) defines the evidence required.
+The release includes AMD64, ARM64 and ARMv7 packages. The [platform matrix](docs/compatibility.md) lists the machines and tests behind each build. Wi-Fi and LTE depend on the adapter, driver and firmware. See [hardware support](docs/hardware-support.md) for reporting guidelines.
 
 ## Architecture
 
@@ -63,38 +47,6 @@ business model. There is no arbitrary root command interface.
 - Make common workflows beginner-obvious while retaining exact expert inspection,
   as defined by the [UX acceptance contract](docs/ux-principles.md).
 
-## Product Scope
+## Scope and testing
 
-The [requirements catalog](docs/product-spec-1.0.md) covers WAN/LAN, VLAN,
-DHCP/DNS, routing and multi-WAN, firewall/NAT, management policy, VPN transports,
-client subscriptions and secret QR exports, devices, monitoring, diagnostics,
-identity, backup, signed updates, hardware capabilities, sites and portal services.
-The [scope matrix](docs/product-spec-1.0.md) records acceptance and qualification.
-The [frozen V1 scope](docs/product-spec-1.0.md) supplies the current A/B/C delivery
-classification; deferral is not permission to drop a requirement. All major
-subsystems use intent-driven, visible, explainable and reversible management,
-with shared GUI/CLI semantics and contextual actions.
-
-## Completion Criteria
-
-DuckOS 1.0 requires integrated, secure, recoverable and documented functionality
-across its approved scope, with no unresolved critical blocker. Qualification
-includes actual isolated client traffic, native supported-architecture evidence,
-IPv4/IPv6, restart/reboot and fault recovery, management lockout prevention,
-unauthorized-access and secret-leakage tests, bounded storage and resource use,
-installer/update/backup recovery, and a complete accessible management interface.
-Cross-compilation, a dashboard or successful unit tests alone do not establish readiness.
-The first public product release is 1.0.0; earlier artifacts are internal builds.
-
-## Developer and Operator Guides
-
-- [Build and test](docs/development.md)
-- [Install and recover](docs/install.md)
-- [Contribute](CONTRIBUTING.md)
-- [Architecture](docs/architecture.md) and [decisions](docs/adr/README.md)
-- [Security model](docs/security-model.md) and [reporting](SECURITY.md)
-- [Release/update model](docs/update-system.md)
-- [Testing and evidence](docs/testing.md)
-
-The repository is not currently a supported production router release. Public
-licensing remains an explicit release decision; no license grant is implied.
+The [requirements catalog](docs/product-spec-1.0.md) describes the design. For the features in a specific release, start with the [release notes](docs/release-notes.md). Use the [testing guide](docs/testing.md) to reproduce checks locally.

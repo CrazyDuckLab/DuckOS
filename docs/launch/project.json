@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "DuckOS",
   "organization": "Crazy Duck Lab",
-  "description": "Linux network operating platform in development for routers, gateways and VPS/edge nodes, with a local-first web interface and transactional configuration architecture.",
+  "description": "Turn a Debian 13 machine into a router. Set up VLANs, WireGuard, BGP, DHCP and DNS from a web panel that runs on the router.",
   "repository": "https://github.com/CrazyDuckLab/DuckOS",
   "canonicalSiteURL": null,
   "license": null,

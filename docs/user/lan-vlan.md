@@ -1,35 +1,15 @@
 # LAN and VLAN
 
-The **Networks / LAN / VLAN** page in Full Mode shows the DuckOS
-LAN model. DuckOS does not require a single management LAN; it can
-have many VLANs, each with its own addressing and policy.
+Open **Network → Networks / LAN / VLAN** in Full mode. Look up the parent interface, VLAN ID and subnet for each network. Use [Interfaces](interfaces.md) to identify the physical port before changing the switch.
 
-## Concepts
+## Example with two VLANs
 
-- **Management LAN** — the interface that carries the management
-  session. It is the only interface Safe Apply will refuse to remove
-  from the active set.
-- **User LAN** — any other LAN. DuckOS does not assume that the
-  management LAN is the only LAN.
-- **VLAN** — IEEE 802.1Q VLAN. DuckOS addresses VLANs by `<parent>.<id>`
-  in the kernel and reflects that into the page.
-- **DHCP / DNS** — each LAN can have its own DHCP scope and DNS
-  configuration. The dedicated DNS and DHCP service runs as a
-  separate identity.
+Suppose a single port connects the router to a managed switch. Office devices use VLAN 10 and guests use VLAN 20. Give each VLAN a different subnet and configure the link between the switch and router to carry both tags. Check the client ports on the switch as well.
 
-## Workflow
+1. Keep the management connection available while you set up the link.
+2. On each network, check that a client gets an address from the correct [DHCP pool](dns-dhcp.md) and can reach its gateway.
+3. Check traffic between networks against your routing and firewall rules. Separate VLANs can still exchange traffic through a router.
 
-1. Identify the management interface in the **Interfaces** page.
-2. Open **Networks / LAN / VLAN**.
-3. Confirm the LAN exists with the expected addressing.
-4. When the activation gate opens, edit the candidate and run Safe
-   Apply.
+If only one VLAN works, compare the permitted tags at both ends of the link. On a virtual switch, check the guest adapter’s VLAN settings too. A working VXLAN tunnel does not test 802.1Q on the underlying switch.
 
-## What the V1 beta does NOT do
-
-- It does not yet edit DHCP scopes through the public UI.
-- It does not yet bind DNS resolvers per LAN.
-
-See [`docs/network-understanding.md`](../network-understanding.md) and
-[`docs/route-compilation.md`](../route-compilation.md) for the
-underlying model.
+[Safe Apply](safe-apply.md) · [Routing](routing.md)
