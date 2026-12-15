@@ -1,22 +1,8 @@
-# DuckOS hardware support and evidence
+# Hardware support
 
-Current beta.2 artifact and qualification status is in [compatibility.md](compatibility.md).
-AMD64, ARM64 and ARMv7 are official build targets; only AMD64 received the
-complete final live matrix. The physical XU4 was excluded. The broader 1.0
-hardware policy below remains a target, not a beta.2 qualification claim.
+DuckOS ships packages for Debian 13 on AMD64, ARM64 and ARMv7. Check the [platform matrix](compatibility.md) to see which tests ran on each architecture. A working Ethernet port tells you little about a board’s Wi-Fi radio, USB modem or firmware. Please include the adapter and driver in a [hardware report](hardware-compatibility.md).
 
-Status: foundation specification; no hardware support is qualified yet
-Last updated: 2026-09-07
-
-DuckOS is one product with one repository, configuration model, component
-architecture, update path, and operator interface across `armv7`, `arm64`, and
-`amd64`. Hardware changes capacity and available capabilities; it does not
-create a separate DuckOS edition.
-
-This document defines how a machine becomes a supported DuckOS target and how
-support claims are backed by evidence. It does not claim that an installer,
-Capability Engine, CI matrix, lab, or supported platform already exists. The
-words **MUST**, **MUST NOT**, **SHOULD**, and **MAY** are normative.
+The sections below set out the requirements for declaring a particular hardware configuration supported. The same DuckOS release runs across architectures. Each board needs its own measurements for capacity, startup and recovery.
 
 ## Product boundary
 

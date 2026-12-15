@@ -1,11 +1,6 @@
-# DuckOS development workflow
+# Building and testing DuckOS
 
-Status: beta.3 release preparation and Linux qualification workflow
-Last updated: 2026-10-13
-
-This document defines local builds and how exact source revisions move from
-the development Mac to GitHub and Linux build/test targets. Test
-execution evidence is kept separately from source and cross-build claims.
+Use the same Git commit for the release packages and the tests you run on Linux. Record the architecture and whether each test ran on a guest, physical hardware or an emulator.
 
 ## Repository identity
 
@@ -14,42 +9,15 @@ execution evidence is kept separately from source and cross-build claims.
 - Integration branch: `main`
 - Local checkout: `/path/to/DuckOS`
 
-Git is authoritative for product source, build inputs, schemas, migrations,
-packaging definitions, documentation, and release provenance. A future
-installation's canonical configuration store is separately authoritative for
-that installation's desired state; host `/etc` files are not a substitute for
-either source.
+Git tracks the source, dependencies, packaging and documentation. Each router stores its own configuration. Treat the files DuckOS generates under `/etc` as output.
 
-## Development and target roles
+## Where to run tests
 
-| Surface | Role | Permitted source flow at this stage | Not its role |
-|---|---|---|---|
-| Apple Silicon Mac | Primary editing, review, local tooling, and orchestration host | Work in the local Git checkout; run repository-owned local checks once they exist | DuckOS Linux runtime or proof of Debian networking behavior |
-| GitHub `CrazyDuckLab/DuckOS` | Canonical collaboration and committed-code transport | Receive reviewed commits/branches; identify exact revisions supplied to targets | Runtime canonical router configuration or a release merely because a commit exists |
-| `duck-lab-a` Linux host | Future build/test target | Later obtain an exact committed revision from GitHub under a documented test procedure | Remote development workspace, source of uncommitted changes, or current installation target |
+Use your local checkout for edits, builds, browser tests and code review. Run Linux service and network tests on a designated test machine. Use synthetic data, isolate the network and make sure you can restore the machine before running a destructive test.
 
-Remote SSH is not used for DuckOS development. Do not use `rsync`, SCP, shared
-folders, editor Remote SSH, or manual copy/paste to make `duck-lab-a` differ
-from a GitHub commit and then treat the result as evidence.
+Use a committed revision or an archive built from that revision for acceptance tests. Changes copied over SSH or mounted from a local checkout make results hard to reproduce. The earlier restriction on `duck-lab-a` still applies. Leave that machine untouched without a separate approved procedure.
 
-During repository bootstrap, **do not install, provision, configure, or
-otherwise modify `duck-lab-a`**. Target access, isolation, dependency
-installation, build execution, and result collection belong to a later stage
-and require an explicit procedure. This restriction does not weaken the future
-requirement for real Linux and native-architecture testing.
-
-## Environment labels
-
-- **DEV**: local source work, deterministic unit/contract tests, fixtures, UI
-  design data, and disposable developer experiments. Mocked behavior is labeled.
-- **TEST**: isolated Linux/VM/hardware targets with synthetic configuration and
-  a known recovery method. Destructive tests run only on explicitly designated
-  TEST assets.
-- **PRODUCTION**: real network service and user data. DuckOS has no supported
-  PRODUCTION build or procedure yet.
-
-Never infer PRODUCTION readiness from a DEV screenshot, a cross-build, a CI
-check, or one successful TEST run.
+Stable release packages set the agent and API environment to `production`. Development and prerelease packages use `test`. A package label tells you which build you installed. Check the [platform matrix](compatibility.md) for what has run on your architecture.
 
 ## Git workflow
 
@@ -80,15 +48,15 @@ Commit messages are meaningful and imperative. Do not mix unrelated cleanup
 with behavior. Never rewrite or discard another contributor's uncommitted work
 without explicit coordination.
 
-## Current command surface
+## Build and test commands
 
 Run the complete `make check` suite on Linux: several packages and tests require
 Linux kernel interfaces. macOS supports editing, frontend/installer checks and
 cross-builds; `GOOS=linux go vet ./...` provides cross-target static analysis,
 not native runtime evidence. Do not treat clean-host witness refusals on an
-installed target as passes. See [current qualification](qualification-beta3-final.md).
+installed target as passes. See the [platform matrix](compatibility.md).
 
-`bash scripts/bootstrap.sh` downloads SHA-256-pinned Go 1.27.1 and Node 24.20.0
+`bash scripts/bootstrap.sh` downloads SHA-256-pinned Go 1.27.5 and Node 24.20.0
 into ignored `.tools/`. It supports macOS and Linux amd64/arm64, requires curl,
 tar and a SHA-256 utility, and does not install host packages. Native Go race
 tests require a C compiler (Apple Command Line Tools or Debian build-essential).
@@ -105,7 +73,7 @@ make build-all            # additionally Linux arm64 and armv7
 ```
 
 All package versions are exact. `web/package-lock.json` records transitive
-integrity; no Go module dependencies are currently needed. Toolchain archives
+integrity. Go dependencies are listed in `go.mod` and verified against `go.sum`. Toolchain archives
 and checksum provenance are in `scripts/bootstrap.sh`. Dependency review uses
 `npm --prefix web audit`; this is separate from release security qualification.
 
@@ -120,13 +88,7 @@ prior local output is preserved under `dist/.previous-*` for inspection.
 The same clean commit/toolchain produces deterministic payload bytes; archive
 timestamp normalization and signed release provenance remain future work.
 
-Official release builds stamp a public identity via
-`DUCKOS_RELEASE_VERSION` (see `scripts/version.sh`): the value must be a
-semver tag (`vMAJOR.MINOR.PATCH[-PRERELEASE]`, e.g. `v0.1.0-beta.3`), the
-working tree must be clean, and a git tag of that name must exist and point
-at exactly the source commit being built — a mismatched or missing tag fails
-the build, so a release version can never describe sources it was not
-produced from. Development builds are unchanged when the variable is unset.
+For an official build, set `DUCKOS_RELEASE_VERSION` to an existing release tag such as `v1.0.1`. The builder checks that the tag points to the exact commit in the clean working tree. Leave the variable unset for development builds.
 
 The API can run on Mac against an absent Agent to verify liveness and failure
 UX; the Linux Agent refuses non-Linux execution. Tests use explicitly synthetic
@@ -160,7 +122,7 @@ native runtime, packet-path, reboot, driver, storage, or power-loss behavior.
 
 ## Isolated network and destructive tests
 
-Future networking tests require a router target with controlled WAN and
+Networking tests require a router target with controlled WAN and
 isolated LAN plus a separate client. The lab must prevent DHCP, RA, routing,
 firewall, or fault-injection traffic from reaching the developer's normal
 network. Use deterministic local upstream fixtures unless an Internet path is

@@ -1,25 +1,11 @@
-# Single-NIC edge nodes and VPS VPN gateways
+# A VPN gateway with one network port
 
-Design guide; a validated plan is not yet a deployable VPN gateway.
+On a VPS, the same interface often carries SSH and tunnel traffic. Open the provider console before changing routes. Record how to reach the machine if the tunnel goes down.
 
-A single-NIC gateway can use one physical WAN/uplink for both Internet transport
-and trusted administration. Client traffic arrives over a WireGuard, Xray or
-NetBird transport; an optional separate admin tunnel isolates management from
-client VPN access. A physical LAN is not required. A VLAN trunk can instead
-provide logical WAN/LAN networks over one physical link.
+Check the provider’s network rules and the [local firewall](../user/firewall.md) separately. Decide which addresses can reach the admin panel, which clients may use the tunnel and how replies will return to them.
 
-Plan public address acquisition, upstream/provider firewall rules, trusted
-administrator CIDRs, client address pools, listener ports and forwarding/NAT.
-Management Access Policy is independent of WAN role. Enabling a tunnel must not
-silently open a port; service exposure requires reviewed Allow on WAN and Safe Apply.
-Local firewall permission does not prove external reachability.
+For a [WireGuard](../user/wireguard.md) gateway, start with one client. Check the handshake, then resolve a name and transfer a file through the tunnel. If the gateway is the client’s Internet exit, verify the client’s public address for each IP family you use. Disconnect the tunnel and check whether traffic stops or switches to the intended backup route.
 
-For a WireGuard-to-VPS exit path, qualification must prove handshake, client DNS,
-forwarding to the uplink, return traffic, IPv6 policy and selected-route failure
-behavior. Change the management path in an isolated test and deliberately lose
-confirmation; recovery must restore access. Keep a provider console available.
-Installation alone must preserve current SSH, interfaces and firewall.
+If one physical port also carries a local network, confirm that the switch passes the [VLAN tags](../user/lan-vlan.md) you assigned. DuckOS can report external NetBird tunnels. Use NetBird’s own tools to manage them.
 
-See [management decision](../adr/0013-independent-management-policy.md),
-[client provisioning](client-provisioning.md), [security](../security-model.md)
-and [testing](../testing.md).
+[Client profiles](client-provisioning.md) · [Management access](../adr/0013-independent-management-policy.md)

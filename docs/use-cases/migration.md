@@ -1,26 +1,16 @@
-# Fit and migration planning
+# Moving from another router
 
-DuckOS is not currently a production replacement or a drop-in configuration
-importer for another gateway. No performance or security superiority is claimed.
+DuckOS installs on Debian 13. There is no automatic conversion from a gateway backup, a firewall ruleset or a collection of Linux networking commands.
 
-For administrators coming from proprietary appliances, Kerio-style gateways,
-general-purpose firewall distributions or OpenWrt, evaluate concrete needs:
-hardware/driver support, deployment model, identity, VPN protocols, filtering,
-portal workflows, updates, rollback and operational support. Current DuckOS uses
-supported Debian plus separate unprivileged control plane and privileged Agent;
-it does not supply its own kernel, bootloader or appliance image.
+Before you switch, export the old configuration and store it privately. Record the details you will need to recreate each connection.
 
-For VPS administrators assembling networking manually, the intended benefit is
-one canonical policy and recoverable lifecycle, not unrestricted import of every
-existing iproute2/nftables command. Existing managers and firewall ownership must
-be identified. Unsupported semantics must be reported, not silently approximated.
+| Connection | What to keep | Test before switching |
+| --- | --- | --- |
+| Internet | Uplink method, provider VLAN, IPv4 and IPv6 settings | A client can reach the Internet and receive replies. |
+| LAN | Subnets, reservations, local names and guest rules | A client renews its lease. Guest devices stay isolated. |
+| VPN | Peers, permitted networks and routes | Clients on both sides can exchange data. |
+| Administration | Trusted management paths and a recovery console | You can reconnect after a reboot and a rollback. |
 
-Inventory current functions and export a protected backup before planning any
-cutover. Map requirements to the [scope matrix](../product-spec-1.0.md), mark
-unimplemented/untested functions as blockers, and build an isolated acceptance
-lab. Retain the old gateway and out-of-band recovery until actual client traffic,
-security and rollback tests pass. There is no current automatic migration command.
+Try the [new installation](../install.md) on an isolated network. Keep the old router and a record of the cabling until you can repeat each test. If a required feature is missing, leave the original router in service.
 
-Product-specific comparisons should be added only with dated primary documentation
-and matched tested versions. See [installation](../install.md),
-[security](../security-model.md) and [hardware](../hardware-support.md).
+[Hardware](../compatibility.md) · [Recovery](../user/recovery.md) · [Home router checklist](home-gateway.md)

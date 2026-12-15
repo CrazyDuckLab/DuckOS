@@ -6,6 +6,12 @@
 - [CLI and API](cli-api.md) · [Troubleshooting](user/troubleshooting.md) · [Recovery](user/recovery.md)
 - [Platform matrix](compatibility.md) and [changelog](../CHANGELOG.md)
 
+## Examples
+
+- [Try a home router](use-cases/home-gateway.md) · [Move from another gateway](use-cases/migration.md)
+- [Run DuckOS on ARM](use-cases/arm.md) · [Plan a single-port VPN gateway](use-cases/edge-node.md)
+- [Choose an uplink for a client](use-cases/routing.md) · [VPN profile export requirements](use-cases/client-provisioning.md)
+
 ## Architecture and security
 
 - [Inside DuckOS: diagrams and control/packet paths](platform-overview.md).

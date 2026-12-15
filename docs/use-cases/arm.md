@@ -1,18 +1,14 @@
-# ARM and ODROID deployment
+# Installing DuckOS on an ARM board
 
-DuckOS targets arm64 and armv7 as well as amd64. ODROID XU4 is the minimum resource
-reference, not an automatic certification of every driver or peripheral. There
-is no board-specific product fork. Native ARM deployment qualification remains
-incomplete; the current fresh TEST installer targets Debian 13 amd64.
+Start with Debian 13 and systemd. The [installer](../install.md) checks both the Debian architecture and the running kernel. A board with a 64-bit CPU can still have a 32-bit operating system.
 
-Before an ARM trial, inventory architecture/ABI, supported Debian userspace,
-kernel, NIC/USB drivers, storage, power stability and a recovery console. A static
-Go cross-build does not verify boot, systemd sandboxing, nftables, Wi-Fi or modem
-support. ARMv7 is currently a runtime cross-build target, not a promise that the
-pinned frontend toolchain runs natively there.
+| Output of `dpkg --print-architecture` | DuckOS package |
+| --- | --- |
+| `arm64` | ARM64 |
+| `armhf` on a compatible ARMv7 or newer kernel | ARMv7 |
 
-Measure idle/load memory, CPU, temperature, storage writes and recovery time.
-Optional heavy diagnostics must respect the resource guard rather than exhaust
-RAM or fill flash. Report negative results and exact tested peripherals using
-the [compatibility model](../hardware-compatibility.md). See
-[hardware support](../hardware-support.md) and [test tiers](../testing.md).
+We installed the ARM64 package in a Debian VM and tested service startup after reboot. The ARMv7 checks used emulation. See [platform coverage](../compatibility.md) for the differences.
+
+For an ODROID XU4 or another physical board, check that Debian sees both network adapters before assigning ports. Keep a serial or local console available. Test a cold boot, a DHCP renewal and a transfer between clients. Watch CPU temperature, memory use and storage under load.
+
+[Report your board and drivers](../hardware-compatibility.md) · [Hardware requirements](../hardware-support.md)

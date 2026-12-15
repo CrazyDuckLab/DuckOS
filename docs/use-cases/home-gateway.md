@@ -1,19 +1,11 @@
-# Home, homelab and small-business gateways
+# Trying DuckOS as a home router
 
-Design guide; full router activation is not available in the installed runtime.
+Use a spare machine and one test client. Leave your current router in place until the client can get online through DuckOS. Keep the test LAN separate so two DHCP servers cannot answer the same request.
 
-A home router or small-business gateway needs more than an nftables web interface:
-address acquisition, LAN DHCP/DNS, forwarding/NAT, policy, recovery and an
-administrator path must work together. Separate guest/IoT networks may use VLANs;
-their firewall policy must not grant management merely because they are LANs.
+1. Record your uplink settings, VLAN IDs, DNS servers, DHCP reservations and the address you use for administration.
+2. [Install DuckOS](../install.md). Identify the cables and assign the [WAN](../user/wan.md) and [LAN](../user/lan-vlan.md) ports. Use different subnets on each side.
+3. Connect the client. Check the address, gateway and DNS server it received. Renew the lease, resolve a local name and open an external site.
+4. If you have a guest VLAN, check that a guest can get online and cannot reach private devices or the admin panel.
+5. Reboot the test router and repeat the client checks. Keep your console open while testing [Safe Apply](../user/safe-apply.md).
 
-Before an isolated trial, record uplink method, VLAN tags, IPv4/IPv6 delegation,
-LAN subnets, DHCP reservations, DNS behavior and trusted administrator sources.
-Check for overlapping subnets and competing network managers. Keep the existing
-gateway and console recovery available; do not connect trial DHCP to a live LAN.
-
-Acceptance requires a real client to acquire/renew an address, resolve local and
-external DNS, traverse the intended firewall/NAT path, respect isolation, and
-recover after reboot and lost Safe Apply confirmation. API success is insufficient.
-See [requirements](../product-spec-1.0.md), [testing](../testing.md),
-[routing](routing.md) and [installation](../install.md).
+If browsing fails, check [DNS and DHCP](../user/dns-dhcp.md), [routing](routing.md) and [firewall rules](../user/firewall.md) in that order.

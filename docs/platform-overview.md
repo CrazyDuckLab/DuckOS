@@ -22,10 +22,7 @@ flowchart TD
     XR --> Xray["Xray user-space process"]
 ```
 
-Easy and Full modes are parallel views of the same model. The CLI is source-built
-in beta.2, not an installed release-archive binary. This diagram describes ordinary
-public management commands; offline root-only Owner recovery is a separate CLI
-operation. The browser never accesses private Agent IPC.
+Easy and Full show the same settings. The browser talks to the API. The release includes the [command-line client](cli-api.md) at `/opt/duckos/current/bin/duck`. Offline Owner recovery runs separately and requires root access on the machine.
 
 ## Management and privilege separation
 
@@ -62,13 +59,9 @@ flowchart TB
     Client["VLESS client"] <-.->|"VLESS / TLS / REALITY"| XRP
 ```
 
-Solid arrows show selected control dependencies; dotted arrows illustrate
-subsystem traffic. FRR updates the routing plane; ordinary forwarded packets
-are handled by Linux, not by the API or a BGP web endpoint. Xray handles its
-own user-space traffic. This is not a physical topology diagram or universal
-packet route. Qualified beta.2 scenarios are listed in [the evidence summary](qualification-beta2.md).
+Solid arrows show control messages. Dotted arrows show where traffic flows. FRR updates routes, Linux forwards packets and Xray handles its own connections. For examples tested on each architecture, see the [platform matrix](compatibility.md).
 
-## Safe Apply: operator actions and recovery
+## Safe Apply and recovery
 
 ```mermaid
 flowchart TD

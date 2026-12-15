@@ -1,20 +1,11 @@
-# Multi-WAN and selective routing
+# Choosing an uplink for a client
 
-Design guide; current IP policy compilation does not implement live multi-WAN.
+Suppose office laptops should use a VPN while guest devices keep the ordinary Internet connection. Write down what should happen when the VPN drops. Should office traffic stop or use a backup link?
 
-Use selective routing when particular clients, networks or destinations need a
-specific uplink/tunnel while other traffic follows the normal path. Record match
-precedence, route group, health conditions, stickiness and explicit fail-open or
-fail-closed behavior. A disappeared route must not silently leak traffic through
-an unintended default. Domain/service classification has CDN, DNS and QUIC limits;
-it is not perfect application identity and does not justify HTTPS interception.
+Check which rule matches each client first. Test from both networks, including IPv6 where available. Confirm that replies take the expected path and that the router remains reachable for administration.
 
-A multi-WAN gateway needs more than link-up or one successful ping. Test gateway,
-upstream/DNS failures, partial loss, recovery hysteresis and established-session
-behavior. Account for asymmetric return traffic and management route selection.
-Observe actual client packets in both families before accepting a policy.
+For two uplinks, try a failure beyond the gateway as well as a disconnected cable. A gateway can answer a ping while the provider has lost Internet access. Compare new and established connections during the outage and after the link recovers.
 
-Current [preview API](../../shared/api/network-preview.md) generates bounded
-private-table rules with unreachable guards. It does not install them or select
-healthy providers. See [policy decision](../adr/0012-fail-closed-ip-policy-routing.md),
-[requirements](../product-spec-1.0.md) and [testing](../testing.md).
+The [preview API](../../shared/api/network-preview.md) shows proposed routing rules. A preview alone does not install rules or switch providers. Check [active routes](../user/routing.md) and repeat the client tests after applying a change.
+
+[Policy routing design](../adr/0012-fail-closed-ip-policy-routing.md) · [Testing](../testing.md)
