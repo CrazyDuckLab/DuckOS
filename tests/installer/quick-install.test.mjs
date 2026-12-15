@@ -53,3 +53,24 @@ test('help and invalid options never enter the installation flow', () => {
     assert.doesNotMatch(result.stdout + result.stderr, /Downloading/);
   }
 });
+
+test('bootstrap waits for all services and sockets, even after API readiness', () => {
+  const fn = script.match(/^finish_services\(\) \{[\s\S]*?^\}/m)?.[0];
+  assert.ok(fn);
+  // Stub the service manager, clock and sockets. Never start a host service.
+  for (const mode of ['ready', 'inactive', 'missing']) {
+    const run = spawnSync('bash', ['-c', [
+      'set -eu',
+      'fail() { echo "$*"; exit 17; }',
+      'sleep() { SECONDS=100; }',
+      'systemctl() { if [[ $1 == start ]]; then echo "$*"; return; fi; [[ $mode != inactive || $3 != duck-wg-launcher.service ]]; }',
+      'test_socket() { [[ $mode != missing || $1 != *wg-launcher.sock ]]; }',
+      fn.replace('[[ -S /run/duckos-agent/$socket.sock ]]', 'test_socket "$socket.sock"'),
+      'mode=$1; SECONDS=0; finish_services',
+    ].join('\n'), 'finish', mode], { encoding: 'utf8' });
+    assert.equal(run.status, mode === 'ready' ? 0 : 17, run.stderr);
+    assert.match(run.stdout, /start duck-route-launcher.service duck-tc-launcher.service duck-link-launcher.service/);
+    if (mode === 'ready') assert.match(run.stdout, /DuckOS is ready/);
+    else assert.match(run.stdout, /waiting for: .*wg-launcher/);
+  }
+});

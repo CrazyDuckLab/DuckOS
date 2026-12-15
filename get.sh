@@ -42,6 +42,29 @@ fresh_host() {
   (( (8#$(stat -c %a /root) & 0022) == 0 )) || fail '/root must not be writable by group or others.'
 }
 
+# v1.0.0 enables the route, tc and link launchers for the next boot.
+# Bring them up now. The other launchers may still be starting when
+# the API first responds, so check both service state and the sockets.
+finish_services() {
+  local unit socket pending deadline=$((SECONDS + 90))
+  systemctl start duck-route-launcher.service duck-tc-launcher.service duck-link-launcher.service
+  while :; do
+    pending=
+    for unit in duck-api duck-agent duck-frr-launcher duck-wg-launcher duck-nft-launcher duck-route-launcher duck-tc-launcher duck-link-launcher; do
+      systemctl is-active --quiet "$unit.service" || pending="$pending $unit"
+    done
+    for socket in frr-launcher wg-launcher nft-launcher route-launcher tc-launcher brport-launcher; do
+      [[ -S /run/duckos-agent/$socket.sock ]] || pending="$pending $socket.sock"
+    done
+    if [[ -z "$pending" ]]; then
+      printf '%s\n' 'DuckOS is ready. All eight services are active.'
+      return
+    fi
+    (( SECONDS < deadline )) || fail "Installed, but still waiting for:$pending. Check systemctl and the journal before configuring the network."
+    sleep 1
+  done
+}
+
 main() {
   local mode=${1:-install} answer arch digest file artifact
   local version=v1.0.0 base=https://github.com/CrazyDuckLab/DuckOS/releases/download
@@ -95,6 +118,7 @@ main() {
   bash "$artifact/install.sh" --artifact "$artifact" --check
   if [[ $mode == --check ]]; then return; fi
   bash "$artifact/install.sh" --artifact "$artifact"
+  finish_services
   printf '%s\n' 'Next, run this on your computer with the SSH login and address of this router:' \
     '  ssh -N -L 8080:127.0.0.1:8080 user@router-ip' \
     'Open http://127.0.0.1:8080 and create the Owner account.'
