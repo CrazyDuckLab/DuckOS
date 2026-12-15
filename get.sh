@@ -9,13 +9,13 @@ select_package() {
   case "$1/$2" in
     amd64/x86_64)
       arch=amd64
-      digest=268badfdc49a42c1876431709e120f45f44e9ee420ac5670ce73f229ebbb4879 ;;
+      digest=3e447c861654ca1c04ed0ebf431e53011db1407a786c8e84dceea4bf61073e4a ;;
     arm64/aarch64|arm64/arm64)
       arch=arm64
-      digest=3d0bac8c5fa447cc932e08f66b824b234739c93aa3b3565de1ce0120988a4ba0 ;;
+      digest=eaf46b6ee20326ce2806ae2c50b5661cc3f7c25a87a7747b8ce20f1bd3d75667 ;;
     armhf/armv7l|armhf/armv8l|armhf/aarch64)
       arch=armv7
-      digest=3de8e52bcce3da108b50b7ecef8c4ae811a3469732562000411d8cfb5c906bd9 ;;
+      digest=0f0240bd36ae474a4073f485c70ddc7dbb2618c6389b55b79dff5943f6b43692 ;;
     *) fail "Unsupported Debian architecture and kernel ($1/$2)." ;;
   esac
 }
@@ -42,12 +42,9 @@ fresh_host() {
   (( (8#$(stat -c %a /root) & 0022) == 0 )) || fail '/root must not be writable by group or others.'
 }
 
-# v1.0.0 enables the route, tc and link launchers for the next boot.
-# Bring them up now. The other launchers may still be starting when
-# the API first responds, so check both service state and the sockets.
+# Check what the package started. Never repair a failed service here.
 finish_services() {
   local unit socket pending deadline=$((SECONDS + 90))
-  systemctl start duck-route-launcher.service duck-tc-launcher.service duck-link-launcher.service
   while :; do
     pending=
     for unit in duck-api duck-agent duck-frr-launcher duck-wg-launcher duck-nft-launcher duck-route-launcher duck-tc-launcher duck-link-launcher; do
@@ -67,7 +64,7 @@ finish_services() {
 
 main() {
   local mode=${1:-install} answer arch digest file artifact
-  local version=v1.0.0 base=https://github.com/CrazyDuckLab/DuckOS/releases/download
+  local version=v1.0.1 base=https://github.com/CrazyDuckLab/DuckOS/releases/download
   case "$mode" in
     --help|-h) echo 'Usage: bash get.sh [--check | --download | --yes]'; return ;;
     --check|--download|--yes|install) ;;

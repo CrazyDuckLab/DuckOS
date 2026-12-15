@@ -33,7 +33,7 @@ test('bootstrap pairs the Debian ABI with a compatible kernel and release digest
     assert.equal(arch, expected);
     assert.match(digest, /^[0-9a-f]{64}$/);
     if (process.env.DUCKOS_ARCHIVE_SUMS) {
-      const file = 'duckos-v1.0.0-linux-' + arch + '.tar.gz';
+      const file = 'duckos-v1.0.1-linux-' + arch + '.tar.gz';
       const sums = readFileSync(process.env.DUCKOS_ARCHIVE_SUMS, 'utf8').split('\n');
       assert.ok(sums.includes(digest + '  ' + file), file);
     }
@@ -69,7 +69,7 @@ test('bootstrap waits for all services and sockets, even after API readiness', (
       'mode=$1; SECONDS=0; finish_services',
     ].join('\n'), 'finish', mode], { encoding: 'utf8' });
     assert.equal(run.status, mode === 'ready' ? 0 : 17, run.stderr);
-    assert.match(run.stdout, /start duck-route-launcher.service duck-tc-launcher.service duck-link-launcher.service/);
+    assert.doesNotMatch(run.stdout, /start duck-/);
     if (mode === 'ready') assert.match(run.stdout, /DuckOS is ready/);
     else assert.match(run.stdout, /waiting for: .*wg-launcher/);
   }
