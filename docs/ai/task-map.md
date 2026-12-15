@@ -1,5 +1,7 @@
 # DuckOS Task Map
 
+> Historical notes for the 0.1 beta series. For DuckOS 1.0.1, follow the [current user guide](../user/README.md) and [installation instructions](../install.md).
+
 A concise map from user intent to exact DuckOS area, canonical guide,
 and safety note. Derived from current DuckOS documentation. Do not
 extend this map with UI labels that current docs do not establish.

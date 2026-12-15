@@ -27,6 +27,13 @@ for (const [arch, [elfClass, machine]] of Object.entries(targets)) {
       assert.equal(meta.version, '1.0.0-dev.' + meta.commit.slice(0, 12));
       assert.equal(meta.kind, 'internal-development');
     }
+    for (const program of ['duck-agent', 'duck-api']) {
+      const unit = await fs.readFile(path.join(dir, 'systemd', program + '.service'), 'utf8');
+      const command = unit.split('\n').find(line => line.startsWith('ExecStart='));
+      const args = command.split(/\s+/);
+      assert.equal(args.filter(x => x === '--environment').length, 1, program);
+      assert.equal(args[args.indexOf('--environment') + 1], meta.kind === 'release' ? 'production' : 'test', program);
+    }
     assert.equal(meta.dirty, false);
     assert.equal(meta.target, `linux/${arch}`);
     const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' });

@@ -34,10 +34,7 @@ If the panel reports that recovery is required, keep the current evidence and us
 
 ## Update rollback
 
-The update supervisor keeps the previous `.duck` payload on disk. If
-the new payload fails to come up — the unit does not start, the Engine
-does not respond, or the Agent does not reach steady state within the
-window — the supervisor rolls back to the previous payload.
+The update supervisor keeps the previous `.duck` package on disk. If the new version fails to start or the Engine or Agent does not pass its startup checks before the deadline, the supervisor attempts to restore the previous version.
 
 See [`docs/update-system.md`](../update-system.md) for the full
 contract and the `Active + Previous` invariant.

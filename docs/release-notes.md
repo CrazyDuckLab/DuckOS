@@ -4,6 +4,8 @@ On some machines, WireGuard tried to start before the agent had created its work
 
 The installer also starts the route, traffic control and link services immediately. It checks all eight services, six launcher sockets and the authenticated API before it reports success.
 
+The system overview now identifies stable packages as `production`. Development builds still show `test`.
+
 ## Install on Debian 13
 
 Run this in Bash on a fresh machine with systemd, curl and console access. Check the hostname before you type `yes`. The [script](https://github.com/CrazyDuckLab/DuckOS/blob/main/get.sh) installs dependencies, enables systemd-networkd and takes over startup for FRR and WireGuard.
@@ -16,7 +18,7 @@ The command follows the current release. To install this exact version by hand, 
 
 ## На русском
 
-В версии 1.0.0 панель иногда открывалась раньше, чем запускался WireGuard. Теперь агент заранее создаёт нужный каталог. После установки можно сразу настраивать маршруты, интерфейсы и ограничение скорости. Перезагрузка для этого не нужна.
+В версии 1.0.0 панель иногда открывалась раньше, чем запускался WireGuard. Теперь агент заранее создаёт нужный каталог. После установки можно сразу настраивать маршруты, интерфейсы и ограничение скорости. Перезагрузка для этого не нужна. В обзоре системы у стабильного выпуска теперь указано `production` вместо `test`.
 
 [Первый вход и настройка](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.1/docs/user/quick-start-ru.md) · [Инструкция со снимками экрана](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.1/DuckOS-guide-RU.html)
 

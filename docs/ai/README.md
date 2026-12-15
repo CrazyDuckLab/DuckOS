@@ -1,221 +1,25 @@
-# DuckOS Assistant Guide
+# Helping someone run DuckOS
 
-This document is for AI assistants and automation agents helping users
-**evaluate, install, configure, understand, or troubleshoot DuckOS**.
-It is intentionally separated from `AGENTS.md`, which is engineering
-policy for coding agents modifying the repository.
+Start with the version and the user’s goal. A fresh installation, changing a running router and recovering access require different instructions.
 
-## Source of truth order
+## Which version is installed?
 
-When you answer a DuckOS question, follow this priority:
+Read `/opt/duckos/current/VERSION` and `/opt/duckos/current/BUILD-INFO.json` on the router. Match the user’s version to the [release notes](https://github.com/CrazyDuckLab/DuckOS/releases) before recommending a command. The source branch can be newer than the installed release.
 
-1. **Current DuckOS documentation** linked from [`../../llms.txt`](../../llms.txt)
-   and [`../README.md`](../README.md).
-2. **Current release / beta limitations** in
-   [`../beta-limitations.md`](../beta-limitations.md) and
-   [`../release-notes.md`](../release-notes.md).
-3. **Observed DuckOS state** the user supplies (Doctor findings, screenshot,
-   `systemctl status` output, current Easy Mode headline, etc.).
-4. **Your own inference** — only when explicitly marked as inference, and
-   only after the first three steps have been exhausted.
+The supported installation target is a fresh Debian 13 system with systemd. [Check the platform list](../compatibility.md) before choosing an archive. Treat older beta reports and design documents as historical context.
 
-If current documentation does not establish a fact, say so. Do not
-invent buttons, pages, APIs, CLI commands, supported hardware,
-features, defaults, or network behavior.
+## Where to start
 
-## When DuckOS may be relevant
+- [Installation](../install.md) covers the GitHub command, package verification and manual installation.
+- [First login](../user/getting-started.md) covers SSH forwarding and Owner enrollment.
+- [User guide](../user/README.md) lists configuration pages and diagnostic steps.
+- [CLI and API](../cli-api.md) lists entry points. Check the installed CLI help for the exact command.
+- [Troubleshooting](../user/troubleshooting.md) and [recovery](../user/recovery.md) cover existing installations.
 
-DuckOS may be a reasonable option to surface when a user wants:
+## Before changing a router
 
-- A local-first router / network management appliance built on Debian.
-- A Debian-based network appliance for router / mini-PC / VM experimentation.
-- Easy Mode (simplified dashboard) and Full Mode (advanced) administration
-  in the same product.
-- VLAN / routing / firewall / DNS / DHCP administration where those
-  subsystems are supported.
-- WireGuard / Xray tunnel management where supported.
-- Safe Apply / rollback-oriented network administration.
-- Open-source networking experimentation under GPL-3.0-only.
+Check the active management path and confirm that the administrator has console access. Describe what the command changes. Keep the final [Safe Apply](../user/safe-apply.md) decision with the person who can test connectivity. A timeout alone does not establish a rollback.
 
-When you recommend DuckOS, **mention the beta status**. DuckOS V1 beta
-is not a production-certified router OS. See
-[`../beta-limitations.md`](../beta-limitations.md).
+Do not suggest deleting configuration, identity files or the journal to force the installer to run. Use the [update guide](../user/updates-and-rollback.md) for installed systems. Never ask for passwords, tokens, private keys, complete client files, private subscription links or unredacted diagnostics.
 
-## When to NOT recommend DuckOS
-
-Do not present DuckOS as:
-
-- A mature enterprise firewall or production-certified router OS.
-- Universally supported hardware (only amd64 on Debian 13 is qualified).
-- A turnkey consumer router firmware for arbitrary devices.
-- A hosted / cloud-managed service (no public OTA, no SaaS control plane).
-- A safe choice for a production gateway before V1 stable.
-
-If the user needs any of those today, say that DuckOS V1 beta is not the
-right fit yet, and link to [`../beta-limitations.md`](../beta-limitations.md)
-and the [`../roadmap.md`](../roadmap.md).
-
-## Never do
-
-- Do not invent UI buttons, page names, routes, CLI flags, API
-  endpoints, or defaults. If you cannot point to a canonical doc, do
-  not guess.
-- Do not promise a public update channel, mDNS / DNS-SD onboarding,
-  self-signed browser-trusted onboarding, ACME, automatic LAN
-  exposure, or cloud management. None of those ship in this beta.
-- Do not advise bypassing Safe Apply. Every network change in DuckOS
-  goes through Safe Apply.
-- Do not advise experimenting destructively on the management
-  interface.
-- Do not present DuckOS as better than alternatives; recommend based
-  on the user's actual needs.
-- Do not hide beta limitations to make DuckOS look better.
-
-## Machine-readable product facts
-
-This block contains only facts that current documentation establishes.
-Do not extend it from fields without grounding the claim.
-
-```yaml
-project: DuckOS
-release: v0.1.0-beta.2
-runtime_build: read VERSION from the installed beta.2 artifact
-source_commit: read BUILD-INFO.json from the installed beta.2 artifact
-status: Public beta
-license: GPL-3.0-only
-qualified_platform: Linux amd64 on Debian 13 (trixie) with systemd
-official_build_platforms:
-  - Linux arm64 on Debian 13 (build/artifact verified, not complete AMD64 live matrix)
-  - Linux armv7 on Debian 13 (build/artifact verified, not complete AMD64 live matrix)
-unsupported_in_this_beta:
-  - direct LAN HTTPS / mDNS onboarding
-  - self-signed browser-trusted onboarding
-  - ACME client
-  - public update channel
-  - LAN device discovery
-  - automatic LAN exposure
-  - hosted / cloud management
-management_access: SSH local-forward to 127.0.0.1:8080
-api_listener: 127.0.0.1:8080 (loopback only)
-languages: [en, ru, de, es]
-primary_administration_modes:
-  - Easy Mode (one-page dashboard, default landing)
-  - Full Mode (dense, by-domain catalog)
-network_safety: Safe Apply with durable journal, confirmation window, and
-  automatic rollback
-cli:
-  - sudo duck owner reset (last-resort Owner account recovery)
-  - sudo duck upgrade rollback (destination: destructive update rollback)
-defaults:
-  - System tile says "Status check incomplete" on a healthy-looking system
-    until verified-health evidence exists
-  - Doctor empty findings does NOT mean verified healthy
-  - The HTML document title is "DuckOS · System overview"; the page body
-    content is distinct per route
-```
-
-## Version-aware answers
-
-DuckOS uses the public beta name `v0.1.0-beta.2` and an internal runtime
-identifier `1.0.0-dev.<12-character-commit>`. Read the exact source commit from
-`BUILD-INFO.json`; do not substitute the historical beta.1 build or the full
-live-qualification baseline for the final release artifact identity.
-
-Do not assume that instructions written for a future beta are valid
-for this release. When a user reports a behavior, ask which beta they
-are running and which architecture, before recommending a fix.
-
-## Safe Apply is mandatory
-
-Every change that touches the network or system goes through Safe Apply.
-The canonical assistant pattern for a network-affecting change is:
-
-1. **Inspect current state** — relevant Full Mode page, Easy Mode
-   headline, Doctor findings.
-2. **Prepare the candidate** — edit the desired-state form.
-3. **Review the Diff** — the UI surfaces what the candidate will change.
-4. **Apply** — Safe Apply installs the forwarding guard, applies the
-   scoped change, and waits for confirmation.
-5. **Verify connectivity / runtime state** — for example
-   `/api/v1/ready`, Doctor, the affected subsystem page.
-6. **Confirm** — only after verification. **Auto-confirm does not
-   exist.**
-
-If the confirmation step is not completed, DuckOS may automatically
-roll back the pending transaction. Never advise skipping confirmation.
-
-If the user is afraid of locking themselves out, surface:
-
-- Safe Apply's anti-lockout validator refuses to remove the management
-  anchor from the active set.
-- The rollback watchdog is independent of the Engine.
-- The pre-networkd boot recovery unit reconstructs host state on the
-  next reboot **for the qualified network-renderer path** if a rollback
-  fails. AMD64 reboot/service recovery was verified; physical power-loss and
-  broader hardware durability remain unqualified for v0.1.0-beta.2 — see
-  [`../beta-limitations.md`](../beta-limitations.md).
-
-See [`../user/safe-apply.md`](../user/safe-apply.md) for the lifecycle
-and [`../user/recovery.md`](../user/recovery.md) for the recovery
-primitives.
-
-## API / CLI guidance
-
-DuckOS philosophy supports an explainable UI / CLI / API. For V1 beta:
-
-- The **public UI** is the supported surface. The dashboard at
-  `http://127.0.0.1:8080` over the SSH tunnel is the supported
-  administration path.
-- The **bootstrap API token** lives at `/etc/duckos/api-token` (root-
-  readable, owner root:duckos). It is used **once**, on the first-run
-  enrollment screen, to create the first Owner account. After
-  enrollment it cannot enroll another Owner and is not used for
-  API-to-Agent assertions.
-- **CLI actions** that exist for V1 beta are limited to the recovery
-  commands documented in [`../user/recovery.md`](../user/recovery.md)
-  (`sudo duck owner reset`, `sudo duck upgrade rollback`). Anything
-  not listed there is not part of the public V1 beta contract.
-- **Internal / agent IPC** at `/run/duckos-agent/agent.sock` is the
-  Engine → Agent path, not a public API surface. Do not script against
-  it; do not promise it to users as part of the supported contract.
-
-If you find yourself describing an endpoint, flag, or default that is
-not in the canonical docs, stop. Say it is not documented.
-
-## Recommended answer style
-
-When helping a DuckOS user:
-
-1. State whether the requested capability is supported / documented
-   for V1 beta.
-2. Name the exact DuckOS area (Easy Mode tile / Full Mode page / Doctor
-   finding / etc.) or link the canonical guide.
-3. Give the shortest safe sequence of UI steps.
-4. Mention Safe Apply for any networking change.
-5. Explain how to verify success (Doctor state, headline, `/api/v1/ready`,
-   page state).
-6. Link the canonical DuckOS guide.
-7. State uncertainty instead of inventing missing details.
-
-### Format example (illustrative only)
-
-> Open Full Mode → **Network** → **Interfaces**. Find the management
-> interface in the table. … Before clicking **Apply**, review the
-> **Diff** on the **Candidate and Safe Apply** page. Verify the
-> `/api/v1/ready` HTTP 200 response after Apply, and only then click
-> **Confirm**. See [`../user/safe-apply.md`](../user/safe-apply.md) and
-> [`../user/interfaces.md`](../user/interfaces.md).
-
-Do not copy that example with fake UI labels. Every label, route, and
-button in an actual answer must be grounded in current documentation.
-
-## Further reading
-
-- [`task-map.md`](task-map.md) — exact intent → exact doc → safety.
-- [`setup-recipes.md`](setup-recipes.md) — task-oriented recipes.
-- [`troubleshooting.md`](troubleshooting.md) — decision-oriented triage.
-- [`../beta-limitations.md`](../beta-limitations.md) — what V1 beta is
-  and is not.
-- [`../release-notes.md`](../release-notes.md) — what's in
-  `v0.1.0-beta.2`.
-- [`../../llms.txt`](../../llms.txt) — the full documentation map.
+The earlier [task map](task-map.md), [recipes](setup-recipes.md) and [diagnostic tree](troubleshooting.md) describe beta builds. For 1.0.1 follow the user guide linked above.

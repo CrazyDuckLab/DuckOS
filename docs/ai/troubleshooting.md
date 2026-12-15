@@ -1,5 +1,7 @@
 # DuckOS Troubleshooting Guide for Assistants
 
+> Historical notes for the 0.1 beta series. For DuckOS 1.0.1, follow the [current user guide](../user/README.md) and [installation instructions](../install.md).
+
 This document is for AI assistants and automation agents helping
 DuckOS users diagnose problems. It is decision-oriented, not a Linux
 cookbook. Before guessing commands, collect the current DuckOS

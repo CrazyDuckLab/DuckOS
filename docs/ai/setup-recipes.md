@@ -1,5 +1,7 @@
 # DuckOS Setup Recipes
 
+> Historical notes for the 0.1 beta series. For DuckOS 1.0.1, follow the [current user guide](../user/README.md) and [installation instructions](../install.md).
+
 Task-oriented recipes for the supported V1 beta capabilities. Each
 recipe follows the same shape: **Goal**, **Before you start**,
 **Where to go**, **Steps**, **Verify**, **Safety**, **Related

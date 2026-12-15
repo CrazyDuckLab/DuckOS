@@ -2,6 +2,7 @@
 
 ## v1.0.1
 
+- Show `production` in the system overview for stable release packages.
 - Prepare the WireGuard runtime directory before the launcher starts.
 - Start the route, traffic control and link services on first install. Verify service state, launcher sockets and authenticated API responses before reporting success.
 - Add [one-command installation](docs/install.md) for fresh Debian 13 hosts.

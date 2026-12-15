@@ -27,6 +27,19 @@ for ARCH in "${TARGETS[@]}"; do
   # installer's manifest check does not include them in SHA256SUMS.
   find "$TASK_BUILD/web" -name '.DS_Store' -delete -o -name '._*' -delete
   cp packaging/systemd/*.service "$TASK_BUILD/systemd/"
+  # The source templates default to test. Change only the staged copies in
+  # stable releases, before their contents are bound to the manifest.
+  if [[ $VERSION == v* && $VERSION != *-* ]]; then
+    for service in duck-agent duck-api; do
+      unit="$TASK_BUILD/systemd/$service.service"
+      sed '/^ExecStart=/s/--environment test/--environment production/' "$unit" > "$unit.new"
+      grep -Eq '^ExecStart=.* --environment production( |$)' "$unit.new" || {
+        printf 'Missing production environment in %s\n' "$service" >&2
+        exit 1
+      }
+      mv "$unit.new" "$unit"
+    done
+  fi
   cp scripts/install.sh "$TASK_BUILD/install.sh"
   cp LICENSE COPYRIGHT.md "$TASK_BUILD/"
   # Strip macOS Finder / AppleDouble metadata from the systemd unit files
