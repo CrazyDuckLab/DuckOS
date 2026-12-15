@@ -1,5 +1,5 @@
 [Unit]
-Description=DuckOS nftables privileged launcher daemon (internal TEST build)
+Description=DuckOS nftables launcher
 Documentation=file:/opt/duckos/current/BUILD-INFO.json
 # BETA.3 privilege-boundary remediation: duck-agent keeps
 # CapabilityBoundingSet= empty and NoNewPrivileges=yes (unchanged

@@ -507,7 +507,7 @@ done
 # `useradd --system duck-dnsmasq` lines are silenced by
 # `|| true` so any leftover identity from a previous failed
 # install is reused rather than aborting a fresh install.
-for unit in duck-restore.service duck-updater.service duck-agent.service duck-api.service duck-dnsmasq.service duck-hostapd.service duck-network-recover.service duck-route-launcher.service duck-tc-launcher.service duck-link-launcher.service; do
+for unit in duck-restore.service duck-updater.service duck-agent.service duck-api.service duck-dnsmasq.service duck-hostapd.service duck-network-recover.service duck-frr-launcher.service duck-wg-launcher.service duck-route-launcher.service duck-tc-launcher.service duck-link-launcher.service; do
   [[ $(systemctl show --property=LoadState --value "$unit") == not-found ]] || fail "Existing systemd unit: $unit"
   for entry in "/etc/systemd/system/$unit" "/usr/lib/systemd/system/$unit" "/lib/systemd/system/$unit"; do
     [[ ! -e "$entry" && ! -L "$entry" ]] || fail "Existing unit path: $entry"
@@ -578,10 +578,13 @@ finish_failed() {
   [[ $result -ne 0 ]] || return 0
   trap - EXIT
   unset token
-  rollback_launcher_unit
   if $api_attempted; then systemctl stop duck-api.service >/dev/null 2>&1 || printf 'Could not stop duck-api; inspect service state.\n' >&2; fi
   if $agent_attempted; then systemctl stop duck-agent.service duck-restore.service >/dev/null 2>&1 || printf 'Could not stop duck-agent; inspect service state.\n' >&2; fi
-  if $enable_attempted; then systemctl disable duck-agent.service duck-api.service duck-restore.service >/dev/null 2>&1 || printf 'Could not disable DuckOS units; inspect boot enablement.\n' >&2; fi
+  if $agent_attempted; then
+    systemctl stop duck-frr-launcher.service duck-wg-launcher.service duck-route-launcher.service duck-tc-launcher.service duck-link-launcher.service >/dev/null 2>&1 || printf 'Could not stop DuckOS launchers; inspect service state.\n' >&2
+  fi
+  rollback_launcher_unit
+  if $enable_attempted; then systemctl disable duck-agent.service duck-api.service duck-restore.service duck-frr-launcher.service duck-wg-launcher.service duck-route-launcher.service duck-tc-launcher.service duck-link-launcher.service >/dev/null 2>&1 || printf 'Could not disable DuckOS units; inspect boot enablement.\n' >&2; fi
   printf '%s\n' 'DuckOS installation did not complete. Cleanup was attempted only for DuckOS services started by this invocation.' \
     'Evidence and files are preserved. Do not rerun or delete paths blindly.' \
     'Inspect: journalctl -u duck-agent.service -u duck-api.service --no-pager -n 100' \
@@ -1184,7 +1187,7 @@ else
 fi
 agent_attempted=true
 nft_started=true
-systemctl start duck-restore.service duck-frr-launcher.service duck-wg-launcher.service duck-nft-launcher.service duck-agent.service
+systemctl start duck-restore.service duck-frr-launcher.service duck-wg-launcher.service duck-nft-launcher.service duck-agent.service duck-route-launcher.service duck-tc-launcher.service duck-link-launcher.service
 api_attempted=true
 systemctl start duck-api.service
 
@@ -1192,15 +1195,28 @@ authenticated_probe() {
   printf 'header = "Authorization: Bearer %s"\n' "$token" |
     curl --disable --config - --noproxy '*' --silent --fail --max-time 10 --output /dev/null "http://127.0.0.1:8080$1"
 }
+# Type=simple can report active before the launcher has bound its socket.
+# A responsive API alone is insufficient to offer network configuration.
+services_ready() {
+  local unit socket
+  for unit in duck-api duck-agent duck-frr-launcher duck-wg-launcher duck-nft-launcher duck-route-launcher duck-tc-launcher duck-link-launcher; do
+    systemctl is-active --quiet "$unit.service" || { waiting_for=$unit.service; return 1; }
+  done
+  for socket in frr-launcher wg-launcher nft-launcher route-launcher tc-launcher brport-launcher; do
+    [[ -S /run/duckos-agent/$socket.sock ]] || { waiting_for=$socket.sock; return 1; }
+  done
+  waiting_for='authenticated API readiness and overview'
+}
+waiting_for='service startup'
 ready=false
 deadline=$((SECONDS + 90))
 while [[ $SECONDS -lt $deadline ]]; do
-  if systemctl is-active --quiet duck-agent.service && systemctl is-active --quiet duck-api.service &&
+  if services_ready &&
     authenticated_probe /api/v1/ready && authenticated_probe /api/v1/overview; then ready=true; break; fi
   sleep 1
 done
 unset token
-$ready || fail 'Authenticated Agent-backed readiness/overview did not pass before the deadline.'
+$ready || fail "Installation timed out waiting for $waiting_for."
 enable_attempted=true
 nft_enabled=true
 systemctl enable duck-agent.service duck-api.service duck-restore.service duck-frr-launcher.service duck-wg-launcher.service duck-nft-launcher.service duck-route-launcher.service duck-tc-launcher.service duck-link-launcher.service

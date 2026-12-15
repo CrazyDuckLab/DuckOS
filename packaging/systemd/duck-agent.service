@@ -1,5 +1,5 @@
 [Unit]
-Description=DuckOS privileged read-only system Agent (internal TEST build)
+Description=DuckOS network agent
 Documentation=file:/opt/duckos/current/BUILD-INFO.json
 After=local-fs.target
 # Single-owner RuntimeDirectory model (BETA.2 B-006):
@@ -84,6 +84,9 @@ AmbientCapabilities=
 # binaries run by the Agent cannot elevate privileges
 # beyond what the Agent already has (which is none).
 NoNewPrivileges=yes
+# After=duck-agent.service waits for ExecStartPre to finish. WireGuard
+# needs the secret directory while systemd prepares its mount namespace.
+ExecStartPre=/opt/duckos/current/bin/duck-agent --prepare-runtime
 ExecStart=/opt/duckos/current/bin/duck-agent --socket /run/duckos-agent/agent.sock --allowed-uid @DUCKOS_UID@ --environment test
 RuntimeDirectory=duckos-agent
 RuntimeDirectoryMode=0750

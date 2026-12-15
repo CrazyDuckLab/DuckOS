@@ -1,5 +1,5 @@
 [Unit]
-Description=DuckOS FRR privileged launcher daemon (internal TEST build)
+Description=DuckOS FRR launcher
 Documentation=file:/opt/duckos/current/BUILD-INFO.json
 # B-006 / BETA.2 PHASE-5 IPC FIX: /run/duckos-agent is
 # owned solely by duck-agent.service. Multiple units

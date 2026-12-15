@@ -1,5 +1,5 @@
 [Unit]
-Description=DuckOS unprivileged API and Engine (internal TEST build)
+Description=DuckOS web panel and API
 Documentation=file:/opt/duckos/current/BUILD-INFO.json
 Requires=duck-agent.service
 After=duck-agent.service

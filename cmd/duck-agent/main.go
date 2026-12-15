@@ -66,6 +66,7 @@ import (
 )
 
 func main() {
+	prepareRuntime := flag.Bool("prepare-runtime", false, "Prepare the shared runtime layout and exit before dependent units start")
 	socket := flag.String("socket", "/run/duckos-agent/agent.sock", "Privileged Agent Unix socket")
 	flagDhcpLeaseFile := flag.String("dhcp-lease-file", "/var/lib/duckos-dnsmasq/leases", "dnsmasq lease file read for /api/v1/dhcp/leases observation (managed duck-dnsmasq lease path)")
 	allowedUID := flag.Int64("allowed-uid", -1, "Required exact API user UID from Linux SO_PEERCRED")
@@ -113,6 +114,15 @@ func main() {
 	if os.Geteuid() != 0 {
 		log.Fatal("Duck Agent must run as the systemd privileged service")
 	}
+	if *prepareRuntime {
+		if flag.NFlag() != 1 || flag.NArg() != 0 {
+			log.Fatal("--prepare-runtime must run alone")
+		}
+		if err := agent.BootstrapRuntimeLayout(); err != nil {
+			log.Fatalf("prepare Agent runtime: %v", err)
+		}
+		return
+	}
 	if *recoverNetwork {
 		if flag.NArg() != 0 {
 			log.Fatal("network artifact recovery does not accept positional arguments")
@@ -126,17 +136,8 @@ func main() {
 	if flag.NArg() != 0 || *allowedUID < 1 || *allowedUID > math.MaxUint32 || !model.ValidEnvironment(*environment) {
 		log.Fatal("an explicit non-root --allowed-uid and valid --environment are required")
 	}
-	// Bootstrap the shared IPC layout under /run/duckos-agent.
-	// The Agent is the canonical owner of /run/duckos-agent
-	// (RuntimeDirectory=duckos-agent on duck-agent.service is the
-	// ONLY declaration; the launchers wait on this unit and bind
-	// their sockets into the already-created dir). The wg-launcher
-	// needs /run/duckos-agent/secret to exist BEFORE systemd's
-	// namespace setup runs (ReadWritePaths= requires the path to
-	// exist at namespace setup time, not at first write). The
-	// frr-launcher.sock is a socket the launcher creates itself
-	// (listenUnix), so no bootstrap is needed for it. Mode 0750
-	// root:duckos matches the parent.
+	// ExecStartPre has already prepared the layout for dependent launchers.
+	// Recheck ownership and permissions here and support direct starts.
 	if err := agent.BootstrapRuntimeLayout(); err != nil {
 		log.Fatalf("bootstrap /run/duckos-agent IPC layout: %v", err)
 	}

@@ -1,5 +1,5 @@
 [Unit]
-Description=DuckOS WireGuard privileged launcher daemon (internal TEST build)
+Description=DuckOS WireGuard launcher
 Documentation=file:/opt/duckos/current/BUILD-INFO.json
 # B-005 (BETA.2): duck-agent correctly runs with
 # CapabilityBoundingSet= empty and NoNewPrivileges=yes.
