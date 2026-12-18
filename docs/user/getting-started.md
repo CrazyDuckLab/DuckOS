@@ -1,5 +1,7 @@
 # First login
 
+[На русском](quick-start-ru.md) · [Test a home network](../use-cases/home-gateway.md)
+
 Once the [installer](../install.md) reports that DuckOS is ready, you need an SSH login on the Debian machine and a browser on your computer. Keep a second way to reach the router, such as a VM console.
 
 ## Open the dashboard
@@ -10,7 +12,7 @@ The panel listens on the router’s loopback address. Run the following on your 
 ssh -N -L 8080:127.0.0.1:8080 user@192.0.2.10
 ```
 
-An empty terminal after login is normal. Leave it open and visit [http://127.0.0.1:8080](http://127.0.0.1:8080). Closing this SSH session closes the connection to the panel.
+An empty terminal after login is normal. Leave it open and visit [http://127.0.0.1:8080](http://127.0.0.1:8080). Closing this SSH session closes the connection to the panel. If another application already uses port 8080 on your computer, use `-L 8081:127.0.0.1:8080` and open `http://127.0.0.1:8081`.
 
 ## Create the Owner account
 

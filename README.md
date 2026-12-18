@@ -2,8 +2,8 @@
   <img src="docs/assets/presentation/duckos-v1.png" width="100%" alt="DuckOS 1.0.1 for Debian 13">
 </p>
 
-<h1 align="center">Turn a Debian 13 machine into a router</h1>
-<p align="center">Set up a guest VLAN, connect two offices over WireGuard or change a route from your browser. The panel runs on the router. You don’t need a cloud account.</p>
+<h1 align="center">DuckOS</h1>
+<p align="center"><strong>A router for Debian 13</strong><br>Manage your network from a browser. The panel runs on the router and works without a cloud account.</p>
 
 <p align="center">
   <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.1/duckos-v1.0.1-linux-amd64.tar.gz"><img src="docs/assets/presentation/amd64.svg" width="29%" alt="Download AMD64"></a>
@@ -14,12 +14,25 @@
   <a href="docs/install.md"><b>Install</b></a> &nbsp;·&nbsp;
   <a href="docs/user/README.md">User guide</a> &nbsp;·&nbsp;
   <a href="https://github.com/CrazyDuckLab/DuckOS/releases/tag/v1.0.1">Release notes &amp; checksums</a> &nbsp;·&nbsp;
-  <a href="docs/user/quick-start-ru.md">На русском</a>
+  <a href="README.ru.md">На русском</a>
 </p>
+
+A guest connects to your Wi-Fi. Their phone should get online, but it should never reach the office printer or the router’s control panel. With DuckOS you can put guests on a separate VLAN, check the address the phone received and review the firewall rules that keep the two networks apart.
+
+Try it on a spare computer or a VM. Leave your current router in place and use one laptop on an isolated LAN until you have tested the new setup.
+
+| What you want to do | Where to start | How to check it |
+| --- | --- | --- |
+| [Try a home router](docs/use-cases/home-gateway.md) | Give the WAN and LAN different subnets. Keep the test LAN away from your existing DHCP server | Renew the laptop’s lease, check its gateway and DNS, then open a website |
+| [Separate guest devices](docs/user/lan-vlan.md) | Pass the guest VLAN tag through the switch and review [forwarding rules](docs/user/firewall.md) | From the guest network, try a website, the printer and the admin panel |
+| [Connect two offices](docs/user/wireguard.md) | Include the remote LAN in each peer’s allowed addresses | Transfer a file between clients on opposite sides of the tunnel |
+| [Choose an uplink](docs/use-cases/routing.md) | Decide which clients use the VPN and what happens if it drops | Compare traffic from two clients before and after a test outage |
+
+[Move from another router](docs/use-cases/migration.md) · [Run on ARM](docs/use-cases/arm.md) · [Use a single network port](docs/use-cases/edge-node.md)
 
 ## Install DuckOS
 
-On a **fresh Debian 13** machine with systemd, curl and console access, run this in Bash.
+On a **fresh Debian 13** machine with systemd, curl, CA certificates and console access, run this in Bash.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/CrazyDuckLab/DuckOS/main/get.sh | sudo bash
@@ -33,11 +46,13 @@ The installer leaves your LAN and WAN assignments up to you. To open the panel, 
 ssh -N -L 8080:127.0.0.1:8080 user@192.0.2.10
 ```
 
-Keep the SSH session open. Visit [127.0.0.1:8080](http://127.0.0.1:8080) to [create the Owner account](docs/user/getting-started.md). Prefer to inspect the files first? [Download and verify the archive by hand](docs/install.md#manual-installation).
+Leave this terminal open, even if it stays blank. Visit [127.0.0.1:8080](http://127.0.0.1:8080) to [create the Owner account](docs/user/getting-started.md). If the panel asks for a token, read `/etc/duckos/api-token` privately on the router. Find the interface carrying SSH under **Full → Network → Interfaces** and keep it available for management.
+
+[Download and verify the archive by hand](docs/install.md#manual-installation) · [Check the installation](docs/install.md#preflight-and-install)
 
 ## Interfaces and tunnels
 
-A tunnel can be up while a laptop on the far side is still unreachable. Check the addresses and link states here, then test the route from a client on each LAN.
+Both routers show a recent WireGuard handshake, but the laptop at the other office is still unreachable. Check the interface addresses, the route back to your LAN and the forwarding rules on both routers. Then try the transfer again from the laptop.
 
 [![DuckOS Full mode, showing a WAN, LAN, two VLANs, WireGuard and VXLAN](docs/assets/screenshots/interfaces.png)](docs/assets/screenshots/interfaces.png)
 
@@ -60,7 +75,11 @@ Use the globe icon to switch between English, Russian, German and Spanish. These
 
 ## What if a change drops your connection?
 
-Suppose you change a route over SSH and the session freezes. If the panel offered **Safe Apply**, leave the change unconfirmed. When the timer runs out, DuckOS tries to restore the previous settings. Reconnect and check the result in the journal. If you still have access, test the new route from another session before you confirm.
+Suppose you change a route over SSH and the session freezes. If the panel offered **Safe Apply**, leave the change unconfirmed. When the timer runs out, DuckOS tries to restore the previous settings. Reconnect and check the result in the journal. Check the transaction ID. An expired timer alone can’t tell you whether the rollback succeeded. If you still have access, test the new route from a second session before confirming.
+
+## Updating an existing router
+
+The three archives above are for fresh installations. An in-place update requires a signed `.duck` package, trusted keys and a configured supervisor. On a new router there may be no previous version to roll back to. [Check the update requirements](docs/user/updates-and-rollback.md) before scheduling downtime.
 
 [Safe Apply](docs/user/safe-apply.md) · [Recovery](docs/user/recovery.md)
 
@@ -76,8 +95,4 @@ Suppose you change a route over SSH and the session freezes. If the panel offere
 
 ## По-русски
 
-DuckOS превращает компьютер с Debian 13 в маршрутизатор. В браузере можно выделить отдельную сеть для гостей, связать два офиса через WireGuard и проверить, по какому маршруту идёт трафик.
-
-Для установки на чистую Debian 13 [скопируйте команду](#install-duckos). Проверьте имя машины и введите `yes`. Установщик сам выберет сборку. Затем откройте панель через SSH и создайте учётную запись владельца. Назначить порты для интернета и локальной сети нужно отдельно.
-
-[Инструкция на русском](docs/user/quick-start-ru.md) · [Руководство со снимками экрана](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.1/DuckOS-guide-RU.html) · [Скачать DuckOS](https://github.com/CrazyDuckLab/DuckOS/releases/latest)
+[Обзор DuckOS на русском](README.ru.md) · [Установка и первый вход](docs/user/quick-start-ru.md) · [Руководство со снимками экрана](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.1/DuckOS-guide-RU.html) · [Скачать DuckOS](https://github.com/CrazyDuckLab/DuckOS/releases/latest)

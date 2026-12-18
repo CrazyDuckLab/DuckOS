@@ -1,5 +1,7 @@
 # DuckOS v1.0.1
 
+[DuckOS на русском](../README.ru.md) · [Как проверить сеть](user/network-ru.md) · [English overview](../README.md)
+
 - [Installation](install.md) and [release notes](release-notes.md)
 - [User guide](user/README.md) · [Руководство на русском](user/quick-start-ru.md)
 - [Interface gallery](assets/screenshots/README.md)
@@ -33,6 +35,4 @@
 - [Third-party licenses](third-party-licenses.md) and [draft CLA](../CLA.md).
 - [Existing branding](brand-mark.md) and [screenshots](assets/screenshots/README.md).
 
-Documentation is versioned with source. Product specifications and historical
-procedures describe broader intent or earlier evidence; consult the current release
-notes and platform matrix before treating a workflow as supported.
+For a running router, start with the release notes and platform matrix. Earlier test reports describe the builds named in each report. The product specification also covers planned work.

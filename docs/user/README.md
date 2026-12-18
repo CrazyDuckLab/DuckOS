@@ -1,6 +1,6 @@
 # DuckOS 1.0.1 user guide
 
-[На русском](quick-start-ru.md) · [Screenshots](../assets/screenshots/README.md)
+[Первый вход](quick-start-ru.md) · [Проверка сети](network-ru.md) · [Screenshots](../assets/screenshots/README.md)
 
 ## First connection
 
@@ -11,25 +11,16 @@
 
 ## Network and system settings
 
-| Topic                | Guide                                     |
-|----------------------|-------------------------------------------|
-| Easy Mode dashboard  | [easy-mode.md](easy-mode.md)              |
-| Full Mode navigation | [full-mode.md](full-mode.md)              |
-| Interfaces           | [interfaces.md](interfaces.md)            |
-| WAN configuration   | [wan.md](wan.md)                          |
-| LAN and VLAN         | [lan-vlan.md](lan-vlan.md)                |
-| Routing              | [routing.md](routing.md)                  |
-| Firewall             | [firewall.md](firewall.md)                |
-| DNS and DHCP         | [dns-dhcp.md](dns-dhcp.md)                |
-| WireGuard tunnels    | [wireguard.md](wireguard.md)              |
-| Xray                 | [xray.md](xray.md)                        |
-| Safe Apply           | [safe-apply.md](safe-apply.md)            |
-| Global search and Inspector | [search-and-inspector.md](search-and-inspector.md) |
-| System / Health      | [system.md](system.md)                    |
-| Doctor / diagnostics | [doctor-and-diagnostics.md](doctor-and-diagnostics.md) |
-| Updates / rollback   | [updates-and-rollback.md](updates-and-rollback.md) |
-| Recovery basics      | [recovery.md](recovery.md)                |
-| Troubleshooting      | [troubleshooting.md](troubleshooting.md)  |
+| What you need to do | Open |
+| --- | --- |
+| Find a device or page | [Easy mode](easy-mode.md) · [Full mode](full-mode.md) · [Search and Inspector](search-and-inspector.md) |
+| Match a cable to a port | [Interfaces](interfaces.md) · [WAN](wan.md) |
+| Check the address a client received | [LAN and VLAN](lan-vlan.md) · [DNS and DHCP](dns-dhcp.md) |
+| Find out why a laptop can’t reach another network | [Routing](routing.md) · [Firewall](firewall.md) |
+| Check a tunnel from both ends | [WireGuard](wireguard.md) · [Xray](xray.md) |
+| Change a route remotely | [Safe Apply](safe-apply.md) · [Recovery](recovery.md) |
+| Check a warning or a failed service | [System](system.md) · [Doctor](doctor-and-diagnostics.md) · [Troubleshooting](troubleshooting.md) |
+| Maintain an existing router | [Updates and rollback](updates-and-rollback.md) |
 
 ## If something goes wrong
 

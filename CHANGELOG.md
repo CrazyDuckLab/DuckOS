@@ -62,4 +62,4 @@ See [release notes](docs/release-notes.md) and [qualification evidence](beta2-fi
 ## v0.1.0-beta.1
 
 First public beta. Its historical scope, identity and limitations are preserved
-in [the release record](docs/release-notes.md#duckos-v010-beta1).
+in [the release record](https://github.com/CrazyDuckLab/DuckOS/releases/tag/v0.1.0-beta.1).

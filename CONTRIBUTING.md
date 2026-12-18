@@ -1,9 +1,6 @@
 # Contributing to DuckOS
 
-DuckOS beta.2 includes a Linux networking runtime and a qualified subset of
-operator workflows. Contributions must preserve privilege boundaries and Safe
-Apply, and distinguish implementation from observed and qualified behavior.
-See [current qualification](docs/qualification-beta2.md) and [limitations](docs/beta-limitations.md).
+Start with the [release notes](docs/release-notes.md) and [platform matrix](docs/compatibility.md). When you report a result, tell us which build you ran, where you ran it and what you observed. Changes must preserve the privilege boundaries and [Safe Apply](docs/user/safe-apply.md).
 
 ## Licensing model and contributor rights
 
@@ -122,7 +119,7 @@ On Linux, run `make check` for formatting, static analysis, Go race/unit/contrac
 TypeScript and browser component tests, and installer preflight tests. Run
 `make build-all` for the production frontend and Linux architecture builds.
 Applicable integration/security checks remain mandatory; do not turn a skipped
-native Linux check into a pass. See [testing](docs/testing.md) and [current qualification](docs/qualification-beta2.md).
+native Linux check into a pass. See [testing](docs/testing.md) and [platform coverage](docs/compatibility.md).
 
 ## Pull request checklist
 

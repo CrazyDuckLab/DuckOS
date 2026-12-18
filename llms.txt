@@ -6,7 +6,7 @@
 
 - [Installation](docs/install.md) covers the single command and manual verification of AMD64, ARM64 and ARMv7 downloads.
 - [First login](docs/user/getting-started.md) explains SSH forwarding and Owner enrollment.
-- [По-русски](docs/user/quick-start-ru.md) объясняет установку и первый вход.
+- [DuckOS на русском](README.ru.md) · [Установка и первый вход](docs/user/quick-start-ru.md) · [Проверка сети](docs/user/network-ru.md).
 - [User guide](docs/user/README.md) links to LAN, VLAN, WireGuard, routing, firewall, DNS and DHCP instructions.
 - [Release notes](docs/release-notes.md) describe the latest changes.
 - [Compatibility](docs/compatibility.md) lists test environments.

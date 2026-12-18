@@ -1,11 +1,6 @@
 # DuckOS architecture
 
-> **Beta.3 implementation gap:** the new firewall and mapping adapters invoke
-> nftables directly while duck-agent retains zero capabilities and
-> NoNewPrivileges=yes. Privileged root component tests do not close this gap.
-> A bounded privileged execution design and installed-boundary qualification
-> are required; do not broaden Agent capabilities. See
-> [independent audit](qualification-beta3-final.md).
+> The [beta.3 audit](qualification-beta3-final.md) describes an earlier problem with direct nftables calls. DuckOS 1.0.1 uses a separate nftables launcher. The Agent still runs with zero effective Linux capabilities. See the [security policy](../SECURITY.md) and [installation checks](install.md#preflight-and-install).
 
 Status: target architecture; current implementation snapshot is recorded in the source tree (`internal/`) and ADRs in `docs/adr/`
 

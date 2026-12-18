@@ -1,5 +1,7 @@
 # Install DuckOS 1.0.1 on Debian 13
 
+[Установка на русском](user/quick-start-ru.md) · [First login](user/getting-started.md) · [Existing installation](user/updates-and-rollback.md)
+
 Start with a fresh Debian 13 machine running systemd. Keep a console open in case you lose SSH. DuckOS installs packages, enables systemd-networkd and takes over startup for FRR and WireGuard. Use a separate machine if this one already handles routing or VPN connections.
 
 ## Install from GitHub
@@ -37,7 +39,7 @@ dpkg --print-architecture
 |---|---|---|
 | `x86_64` | `amd64` | `amd64` |
 | `aarch64` / `arm64` | `arm64` | `arm64` |
-| `armv7l` | `armhf` | `armv7` |
+| `armv7l`, `armv8l` or `aarch64` | `armhf` | `armv7` |
 
 ARMv7 is a 32-bit ARM build using `GOARCH=arm GOARM=7`.
 See the [platform matrix](compatibility.md) for the test environments.
@@ -86,7 +88,7 @@ sudo bash /root/duckos-install/duckos-v1.0.1/install.sh \
   --artifact /root/duckos-install/duckos-v1.0.1 --check
 sudo bash /root/duckos-install/duckos-v1.0.1/install.sh \
   --artifact /root/duckos-install/duckos-v1.0.1
-sudo systemctl status duck-agent duck-api duck-frr-launcher duck-wg-launcher duck-nft-launcher --no-pager
+sudo systemctl status duck-agent duck-api duck-frr-launcher duck-wg-launcher duck-nft-launcher duck-route-launcher duck-tc-launcher duck-link-launcher --no-pager
 curl --fail http://127.0.0.1:8080/api/v1/health
 cat /opt/duckos/current/VERSION
 ```
@@ -124,7 +126,7 @@ Check the installation status and the last 100 log entries.
 
 ```bash
 sudo cat /var/lib/duckos/install-status
-sudo journalctl -u duck-agent -u duck-api -u duck-frr-launcher -u duck-wg-launcher -u duck-nft-launcher --no-pager -n 100
+sudo journalctl -u duck-agent -u duck-api -u duck-frr-launcher -u duck-wg-launcher -u duck-nft-launcher -u duck-route-launcher -u duck-tc-launcher -u duck-link-launcher --no-pager -n 100
 ```
 
 Do not delete installation paths or identities to make preflight pass.
