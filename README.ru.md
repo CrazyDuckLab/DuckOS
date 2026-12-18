@@ -84,4 +84,6 @@ ssh -N -L 8080:127.0.0.1:8080 user@192.0.2.10
 
 Если вы проверили адаптер Wi-Fi или модем LTE, укажите в [отчёте](https://github.com/CrazyDuckLab/DuckOS/issues/new/choose) модель, драйвер и версию Debian. Уберите ключи, пароли и сведения, по которым можно узнать вашу сеть.
 
+Если ваш роутер работает на DuckOS, буду рад звезде на GitHub.
+
 [Что нового в 1.0.1](docs/release-notes.md#на-русском) · [Руководство со снимками экрана](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.1/DuckOS-guide-RU.html) · [Архитектура (EN)](docs/architecture.md) · [Безопасность (EN)](SECURITY.md) · [Лицензия](LICENSE)

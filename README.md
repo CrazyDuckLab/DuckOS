@@ -91,6 +91,8 @@ The three archives above are for fresh installations. An in-place update require
 - **ARMv7** · Cross-built package. CLI and selected tests ran under QEMU user-mode emulation.
 - **Hardware testing welcome** · Wi-Fi adapters and LTE modems. Please include the device model, driver and Debian version in a [report](https://github.com/CrazyDuckLab/DuckOS/issues). Remove credentials and identifying network data first.
 
+If you run DuckOS on your router, I’d appreciate a star on GitHub.
+
 [Release details](docs/release-notes.md) · [Architecture](docs/architecture.md) · [Security](SECURITY.md) · [License](LICENSE)
 
 ## По-русски
