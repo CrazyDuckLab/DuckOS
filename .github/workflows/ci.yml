@@ -22,6 +22,11 @@ jobs:
       - name: Locked frontend dependencies
         id: deps
         run: make deps
+      - name: Install Zsh for the localized shell examples
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zsh
+          test -x /bin/zsh
       - name: Provide the account looked up by the FRR launcher
         run: |
           getent passwd frr >/dev/null || sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin frr
