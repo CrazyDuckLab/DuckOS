@@ -4,7 +4,7 @@
   "private": true,
   "type": "commonjs",
   "devDependencies": {
-    "@playwright/test": "1.49.1",
+    "@playwright/test": "1.63.0",
     "typescript": "7.0.2"
   }
 }

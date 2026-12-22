@@ -41,6 +41,7 @@ not the source code.
 | `react` | 19.2.8 | MIT | KNOWN COMPATIBLE |
 | `react-dom` | 19.2.8 | MIT | KNOWN COMPATIBLE |
 | `qrcode` | 1.5.4 | MIT | KNOWN COMPATIBLE |
+| `@playwright/test` | 1.63.0 | Apache-2.0 | KNOWN COMPATIBLE (dev) |
 | `@testing-library/jest-dom` | 7.0.1 | MIT | KNOWN COMPATIBLE (dev) |
 | `@testing-library/react` | 16.3.3 | MIT | KNOWN COMPATIBLE (dev) |
 | `@testing-library/user-event` | 14.6.7 | MIT | KNOWN COMPATIBLE (dev) |
@@ -51,8 +52,8 @@ not the source code.
 | `jsqr` | 1.4.0 | Apache-2.0 | KNOWN COMPATIBLE (dev) |
 | `prettier` | 3.9.6 | MIT | KNOWN COMPATIBLE (dev) |
 | `typescript` | 7.0.2 | Apache-2.0 | KNOWN COMPATIBLE (dev) |
-| `vite` | 8.2.2 | MIT | KNOWN COMPATIBLE (dev) |
-| `vitest` | 5.0.0 | MIT | KNOWN COMPATIBLE (dev) |
+| `vite` | 8.2.6 | MIT | KNOWN COMPATIBLE (dev) |
+| `vitest` | 5.0.5 | MIT | KNOWN COMPATIBLE (dev) |
 
 Notes:
 

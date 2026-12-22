@@ -92,12 +92,30 @@ func TestGlobalCPUAdmissionStillBounded(t *testing.T) {
 func TestFailureBudgetMapBounded(t *testing.T) {
 	s, _ := freshService(t)
 	defer s.Close()
-	for i := 0; i < maxLoginTrackedSources+200; i++ {
-		from := fmt.Sprintf("10.9.%d.%d:9", (i/256)%256, i%256)
-		_, _, _ = s.Login("nobody", "wrong-password", from)
+	// The global login limit is much smaller than the map bound. Seed
+	// recent failures so that a real failed login reaches the eviction
+	// path regardless of how long password verification takes.
+	now := s.window
+	s.now = func() time.Time { return now }
+	s.failures = make(map[string]*failureBudget, maxLoginTrackedSources)
+	for i := 0; i < maxLoginTrackedSources; i++ {
+		from := fmt.Sprintf("10.9.%d.%d:9", i/256, i%256)
+		s.failures[from] = &failureBudget{window: now.Add(-time.Second), count: 1}
 	}
-	if len(s.failures) > maxLoginTrackedSources {
-		t.Fatalf("the failure map must stay bounded, got %d entries", len(s.failures))
+	const oldest = "10.9.0.0:9"
+	s.failures[oldest].window = now.Add(-30 * time.Second)
+	const newest = "10.10.0.1:9"
+	if _, _, err := s.Login("nobody", "wrong-password", newest); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("the new source must reach authentication: %v", err)
+	}
+	if len(s.failures) != maxLoginTrackedSources || s.failures[oldest] != nil ||
+		s.failures[newest] == nil || s.failures[newest].count != 1 {
+		t.Fatalf("expected the oldest entry to be replaced, size=%d", len(s.failures))
+	}
+	// The other entries expire one second before the newest one.
+	s.evictFailureBudgets(now.Add(59 * time.Second))
+	if len(s.failures) != 1 || s.failures[newest] == nil {
+		t.Fatalf("expected only the newest budget to survive, size=%d", len(s.failures))
 	}
 }
 

@@ -312,10 +312,7 @@ func TestIntegration_StopKillsTrackedViaRehydrate(t *testing.T) {
 	// Spawn a fake zebra under /run/frr/ps-rehydrate-A/
 	pidDir := "/run/frr/ps-rehydrate-A"
 	if os.Getuid() != 0 {
-		// Re-route to a tmp dir and patch via env. For
-		// the test to be hermetic, we use a tmp path and
-		// instruct rehydrate via the same /run/frr tree.
-		// Skipping if we can't write to /run/frr.
+		cleanup1()
 		t.Skip("rehydrate test requires root to write /run/frr")
 	}
 	zebra := makeFakeFRRWithPidfile(t, "zebra", "ps-rehydrate-A", pidDir)
