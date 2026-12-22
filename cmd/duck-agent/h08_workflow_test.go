@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/CrazyDuckLab/DuckOS/internal/agent"
+	"github.com/CrazyDuckLab/DuckOS/internal/identity"
 	"github.com/CrazyDuckLab/DuckOS/internal/upgrade"
 )
 
@@ -43,8 +44,10 @@ func TestH08ProductionWorkflowPersistence(t *testing.T) {
 		}
 	}()
 	h := agent.NewHandler(nil)
+	assertionKey := strings.Repeat("h", 64)
+	h.EnableUpgradeAccess(identity.ForwardedAccess{Secret: assertionKey})
 	h.EnableUpgrade(agent.NewOrchestratorAdapter(o))
-	srv, token := remediationPublicAPI(t, h, strings.Repeat("h", 64))
+	srv, token := remediationPublicAPI(t, h, assertionKey)
 	call := func(path string, body any, want int) []byte {
 		t.Helper()
 		raw, _ := json.Marshal(body)
@@ -80,8 +83,9 @@ func TestH08ProductionWorkflowPersistence(t *testing.T) {
 		t.Fatalf("lost staged candidate: %+v", st)
 	}
 	h = agent.NewHandler(nil)
+	h.EnableUpgradeAccess(identity.ForwardedAccess{Secret: assertionKey})
 	h.EnableUpgrade(agent.NewOrchestratorAdapter(o))
-	srv, token = remediationPublicAPI(t, h, strings.Repeat("h", 64))
+	srv, token = remediationPublicAPI(t, h, assertionKey)
 	// The activation health provider is deliberately fail-closed, so
 	// the activation is refused and the agent's own verdict is relayed
 	// verbatim (422 activate_refused) instead of a generic 503.

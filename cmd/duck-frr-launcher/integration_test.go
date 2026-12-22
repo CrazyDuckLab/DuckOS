@@ -100,7 +100,11 @@ func startLauncherDaemonWithUID(t *testing.T, agentUID int) (string, string, fun
 		// uid unless the test pinned a different --agent-uid.
 		fmt.Sprintf("--agent-uid=%d", agentUID),
 	)
-	log, _ := os.Create(logPath)
+	log, err := os.Create(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
 	cmd.Stdout = log
 	cmd.Stderr = log
 	if err := cmd.Start(); err != nil {
@@ -116,7 +120,8 @@ func startLauncherDaemonWithUID(t *testing.T, agentUID int) (string, string, fun
 	}
 	if _, err := os.Stat(sock); err != nil {
 		_ = cmd.Process.Kill()
-		t.Fatalf("launcher socket %s not ready: %v", sock, err)
+		_ = cmd.Wait()
+		t.Fatalf("launcher socket %s not ready: %v; daemon log: %s", sock, err, launcherDaemonLog(tmp))
 	}
 
 	// sendFn issues a single command and returns the

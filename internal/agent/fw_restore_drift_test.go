@@ -10,58 +10,68 @@ import (
 	"github.com/CrazyDuckLab/DuckOS/internal/fwrules"
 )
 
-// F6 regressions: a rollback refuses to overwrite unattributable
-// kernel state. The live owned table is accepted only when it matches
-// the transaction's candidate or the journal's before-ruleset; an
-// out-of-band edit is refused instead of silently destroyed.
+// Restore consumes a complete journal document, not the single-rule HTTP body.
+func fwDriftDocument(t *testing.T, id string) []byte {
+	t.Helper()
+	doc, err := fwrules.SaveWire([]fwrules.Rule{{
+		ID: id, Enabled: true, Action: "accept", Direction: "forward", Protocol: "tcp", DstPort: 8443,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
 
+// Exercise the same launcher and readback seam as the firewall service tests.
+// Seeding via Apply gives the drift case a valid table with a different owner.
 func fwDriftAdapter(t *testing.T, live string) *fwrulesAdapter {
 	t.Helper()
-	a := &fwrulesAdapter{nftBin: "/synthetic/nft", stageDir: t.TempDir()}
+	stage := t.TempDir()
+	prev := nftClient
+	nftClient = func() fwLauncherTransport { return fakeFwLauncher{stageDir: stage} }
+	t.Cleanup(func() { nftClient = prev })
+	a := &fwrulesAdapter{stageDir: stage}
 	a.readbackFn = func(string) ([]json.RawMessage, bool, error) {
-		if live == "" {
-			return nil, true, nil
+		return fwrSnapshotFromStage(stage)
+	}
+	if live != "" {
+		doc := fwDriftDocument(t, live)
+		if err := a.Apply(t.Context(), nil, doc); err != nil {
+			t.Fatal(err)
 		}
-		return []json.RawMessage{json.RawMessage(live)}, false, nil
+		if err := a.Verify(t.Context(), doc); err != nil {
+			t.Fatalf("invalid initial table: %v", err)
+		}
 	}
 	return a
 }
 
 func TestFwRestoreRefusesUnattributableDrift(t *testing.T) {
-	a := fwDriftAdapter(t, `[{"rule":{"family":"inet","table":"duckos_fw","chain":"fwr_input","expr":[],"handle":99,"comment":"out-of-band"}}]`)
-	before := fwRuleJSON("r1")
-	candidate := fwRuleJSON("r2")
-	if err := a.Restore(t.Context(), before, candidate); err == nil || !strings.Contains(err.Error(), "unattributable") {
+	a := fwDriftAdapter(t, "out-of-band")
+	if err := a.Restore(t.Context(), fwDriftDocument(t, "r1"), fwDriftDocument(t, "r2")); err == nil || !strings.Contains(err.Error(), "unattributable") {
 		t.Fatalf("an out-of-band edit must refuse the rollback, got %v", err)
+	}
+	if err := a.Verify(t.Context(), fwDriftDocument(t, "out-of-band")); err != nil {
+		t.Fatalf("refusal changed the live table: %v", err)
+	}
+}
+
+func checkFwRollback(t *testing.T, live string) {
+	t.Helper()
+	a := fwDriftAdapter(t, live)
+	before := fwDriftDocument(t, "r1")
+	if err := a.Restore(t.Context(), before, fwDriftDocument(t, "r2")); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Verify(t.Context(), before); err != nil {
+		t.Fatalf("restore did not put back the previous table: %v", err)
 	}
 }
 
 func TestFwRestoreAllowsCandidateShapedTable(t *testing.T) {
-	// The live table carries exactly the candidate's rule → attributable.
-	rules, err := fwrules.LoadWire(fwRuleJSON("r2"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = rules
-	live := fwLiveSnapshotForRule(t)
-	a := fwDriftAdapter(t, live)
-	if err := a.Restore(t.Context(), fwRuleJSON("r1"), fwRuleJSON("r2")); err != nil {
-		t.Fatalf("a candidate-shaped table must be restorable, got %v", err)
-	}
-}
-
-// fwLiveSnapshotForRule shapes the nft JSON the way the real readback
-// returns it for one enabled forward rule, so VerifySnapshot can
-// attribute the live table to the candidate.
-func fwLiveSnapshotForRule(t *testing.T) string {
-	t.Helper()
-	raw := `[{"rule":{"family":"inet","table":"duckos_fw","chain":"fwr_forward","expr":[{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":8443}},{"statement":{"verdict":"accept"}}],"handle":7,"comment":"r2"}}]`
-	return raw
+	checkFwRollback(t, "r2")
 }
 
 func TestFwRestoreAllowsAbsentTable(t *testing.T) {
-	a := fwDriftAdapter(t, "")
-	if err := a.Restore(t.Context(), fwRuleJSON("r1"), fwRuleJSON("r2")); err != nil {
-		t.Fatalf("an absent owned table needs no attribution, got %v", err)
-	}
+	checkFwRollback(t, "")
 }

@@ -140,8 +140,10 @@ func TestH08PublicSystemdSupervisor(t *testing.T) {
 	defer server.Close()
 	go server.Serve(listener)
 	h := agent.NewHandler(nil)
+	assertionKey := strings.Repeat("h", 64)
+	h.EnableUpgradeAccess(identity.ForwardedAccess{Secret: assertionKey})
 	h.EnableUpgrade(agent.NewUpdaterProxy(updaterSocket))
-	api, session := remediationPublicAPI(t, h, strings.Repeat("h", 64))
+	api, session := remediationPublicAPI(t, h, assertionKey)
 	call := func(path string, body any) []byte {
 		t.Helper()
 		raw, _ := json.Marshal(body)

@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -253,57 +252,46 @@ func TestF8OverloadShedsAndRecovers(t *testing.T) {
 	if err := os.WriteFile(slow, []byte("#!/bin/sh\nsleep 1\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	sock := startTestLauncherSimple(t, slow, uint32(os.Getuid()))
-	batch := []byte(ownedApplyBatch)
-	flood := MaxConcurrentConns + 8
-	type result struct {
-		status int
-		err    error
+	// Queue complete frames before accepting. A saturated launcher can
+	// send its 503 and close before a racing client writes the body.
+	// Keep every write and read mandatory and check the refusal code.
+	sock := filepath.Join(t.TempDir(), "nft-launcher.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
 	}
-	results := make(chan result, flood)
-	var wg sync.WaitGroup
-	for i := 0; i < flood; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			conn, err := net.DialTimeout("unix", sock, 5*time.Second)
-			if err != nil {
-				results <- result{status: -1, err: err}
-				return
-			}
-			defer conn.Close()
-			_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
-			if err := EncodeFrame(conn, Request{Op: OpApply, Batch: batch}); err != nil {
-				results <- result{status: -1, err: err}
-				return
-			}
-			var resp Response
-			if err := DecodeFrame(conn, &resp); err != nil {
-				results <- result{status: -1, err: err}
-				return
-			}
-			results <- result{status: resp.Status}
-		}()
-	}
-	wg.Wait()
-	close(results)
-	overloaded, served, failed := 0, 0, 0
-	for r := range results {
-		switch r.status {
-		case 200:
-			served++
-		case 503:
-			overloaded++
-		default:
-			failed++
-			t.Logf("hard failure: %v", r.err)
+	defer ln.Close()
+	conns := make([]net.Conn, MaxConcurrentConns+8)
+	for i := range conns {
+		conn, err := net.DialTimeout("unix", sock, 5*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		conns[i] = conn
+		_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+		if err := EncodeFrame(conn, Request{Op: OpApply, Batch: []byte(ownedApplyBatch)}); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if served == 0 {
-		t.Fatalf("flood must still serve some requests: served=%d shed=%d failed=%d", served, overloaded, failed)
+	go func() { _ = ServeListener(ln, slow, uint32(os.Getuid())) }()
+	overloaded, served := 0, 0
+	for _, conn := range conns {
+		var reply Response
+		if err := DecodeFrame(conn, &reply); err != nil {
+			t.Fatalf("read flood response: %v", err)
+		}
+		switch {
+		case reply.Status == 200:
+			served++
+		case reply.Status == 503 && reply.Code == "overloaded":
+			overloaded++
+		default:
+			t.Fatalf("unexpected flood response: %+v", reply)
+		}
 	}
-	if failed > 0 {
-		t.Fatalf("shedding must be clean 503s, got %d hard failures", failed)
+	if served == 0 || overloaded == 0 {
+		t.Fatalf("expected both service and shedding: served=%d shed=%d", served, overloaded)
 	}
 	// Recovery: after the flood, an ordinary request must succeed.
 	// The slow-nft workers may still be draining their sleep-1 slots

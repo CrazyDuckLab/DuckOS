@@ -463,19 +463,8 @@ func TestDV07_CrossProcessKillAtPhaseBoundary(t *testing.T) {
 	if err := os.WriteFile(keysFile, []byte(hex.EncodeToString(pub)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	requestFile := filepath.Join(dir, "request.json")
 	payload := buildSignedPackage(t, priv, "rel-x", "v1.0", "amd64")
-	body, _ := json.Marshal(map[string]any{
-		"operator":       "op",
-		"channel":        "stable",
-		"releaseId":      "rel-x",
-		"releaseVersion": "v1.0",
-		"releaseArch":    "amd64",
-		"payloadBase64":  base64.StdEncoding.EncodeToString(payload),
-	})
-	if err := os.WriteFile(requestFile, body, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	body := stageRequest(t, nil, "dv07-owner", "rel-x", "v1.0", "amd64", payload)
 	sockPath := filepath.Join(dir, "agent.sock")
 	pidFile := filepath.Join(dir, "child.pid")
 	exe, err := os.Executable()
@@ -490,54 +479,44 @@ func TestDV07_CrossProcessKillAtPhaseBoundary(t *testing.T) {
 		"DUCKOS_DV07_KEYS_FILE="+keysFile,
 		"DUCKOS_DV07_SOCK="+sockPath,
 		"DUCKOS_DV07_PID_FILE="+pidFile,
-		"DUCKOS_DV07_REQUEST="+requestFile,
 	)
-	var stdout, stderr strings.Builder
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("spawn child: %v", err)
 	}
 	defer func() {
-		if cmd.ProcessState == nil || !cmd.ProcessState.Exited() {
+		if cmd.ProcessState == nil {
 			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
 		}
-		_ = cmd.Wait()
 	}()
+	// The child publishes its PID only after binding the socket.
 	deadline := time.Now().Add(5 * time.Second)
-	var childPID int
-	for time.Now().Before(deadline) {
-		if data, err := os.ReadFile(pidFile); err == nil {
-			fmt.Sscanf(strings.TrimSpace(string(data)), "%d", &childPID)
-			if childPID > 0 {
-				break
-			}
+	for {
+		data, err := os.ReadFile(pidFile)
+		if err == nil && string(data) == fmt.Sprintln(cmd.Process.Pid) {
+			break
 		}
-		time.Sleep(50 * time.Millisecond)
+		if time.Now().After(deadline) {
+			t.Fatal("child did not publish readiness")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	if childPID == 0 {
-		t.Fatalf("child did not publish PID; stdout=%s stderr=%s", stdout.String(), stderr.String())
+	// Wait for an authenticated Stage acknowledgement. The child never
+	// activates the candidate, so the kill lands between the two phases.
+	token := identity.ForwardedToken(dv07AssertionKey, identity.User{Username: "dv07-owner", Role: identity.Owner})
+	ctx, cancel := context.WithTimeout(t.Context(), 9*time.Second)
+	defer cancel()
+	if _, err := engine.New(sockPath, "test").UpgradeStage(ctx, token, body); err != nil {
+		t.Fatalf("stage before kill: %v", err)
 	}
-	// Send the Stage request.
-	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "unix", sockPath)
-	}}
-	go func() {
-		client := &http.Client{Transport: transport, Timeout: 9 * time.Second}
-		req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost,
-			"http://agent"+agent.UpgradeStagePath, strings.NewReader(string(body)))
-		req.Header.Set("Content-Type", "application/json")
-		_, _ = client.Do(req)
-	}()
-	// Wait long enough for the materialized payload
-	// to land on disk, then SIGKILL the child BEFORE
-	// it has a chance to write any history entry
-	// (the child has no Activate step in its loop).
-	time.Sleep(500 * time.Millisecond)
-	if err := syscall.Kill(childPID, syscall.SIGKILL); err != nil {
+	if err := cmd.Process.Kill(); err != nil {
 		t.Fatalf("kill child: %v", err)
 	}
-	_ = cmd.Wait()
+	var exit *exec.ExitError
+	if err := cmd.Wait(); !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+		t.Fatalf("expected child killed by SIGKILL, got %v", err)
+	}
 	// Independent ReleaseStore oracle: the
 	// materialized payload MUST be on disk.
 	entries := independentReleaseStoreOracle(t, storeDir)
@@ -566,12 +545,8 @@ func dv07CrossProcessChild(t *testing.T) {
 	keysFile := os.Getenv("DUCKOS_DV07_KEYS_FILE")
 	sockPath := os.Getenv("DUCKOS_DV07_SOCK")
 	pidFile := os.Getenv("DUCKOS_DV07_PID_FILE")
-	bodyFile := os.Getenv("DUCKOS_DV07_REQUEST")
-	if storeDir == "" || keysFile == "" || sockPath == "" || pidFile == "" || bodyFile == "" {
+	if storeDir == "" || keysFile == "" || sockPath == "" || pidFile == "" {
 		t.Fatal("child: missing env")
-	}
-	if err := os.WriteFile(pidFile, []byte(fmt.Sprintf("%d\n", os.Getpid())), 0o600); err != nil {
-		t.Fatal(err)
 	}
 	store, err := upgrade.NewReleaseStore(storeDir, 1<<30)
 	if err != nil {
@@ -596,14 +571,11 @@ func dv07CrossProcessChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		_ = http.Serve(listener, handler)
-	}()
-	for {
-		time.Sleep(time.Second)
+	if err := os.WriteFile(pidFile, []byte(fmt.Sprintf("%d\n", os.Getpid())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := http.Serve(listener, handler); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 )
 
 func TestLoginSuccessesDoNotConsumeFailureBudget(t *testing.T) {
@@ -66,6 +67,10 @@ func TestLoginSuccessClearsSourceBudget(t *testing.T) {
 func TestGlobalCPUAdmissionStillBounded(t *testing.T) {
 	s, _ := freshService(t)
 	defer s.Close()
+	// All attempts belong to the same minute even when the race detector
+	// makes password verification slower than a real minute.
+	now := s.window
+	s.now = func() time.Time { return now }
 	// freshService already spent one admission slot on its initial
 	// login; the remaining budget is admission-1.
 	for i := 0; i < loginAdmissionPerMinute-1; i++ {
@@ -74,8 +79,13 @@ func TestGlobalCPUAdmissionStillBounded(t *testing.T) {
 			t.Fatalf("admission login %d must pass: %v", i+1, err)
 		}
 	}
+	now = s.window.Add(time.Minute - time.Nanosecond)
 	if _, _, err := s.Login("owner", testPassword, "10.2.0.1"); !errors.Is(err, ErrRateLimited) {
 		t.Fatalf("the global CPU admission bound must still exist, got %v", err)
+	}
+	now = now.Add(time.Nanosecond)
+	if _, _, err := s.Login("owner", testPassword, "10.2.0.1"); err != nil {
+		t.Fatalf("the next minute must reopen admission: %v", err)
 	}
 }
 

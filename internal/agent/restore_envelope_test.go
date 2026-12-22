@@ -201,7 +201,9 @@ func TestEnvelopeRestoreEndToEndOnCleanState(t *testing.T) {
 	var staged struct {
 		ID string `json:"id"`
 	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &staged)
+	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &staged) != nil || staged.ID == "" {
+		t.Fatalf("stage envelope: HTTP %d: %s", rec.Code, rec.Body.String())
+	}
 
 	backupRoot := filepath.Join(dir, "backuproot")
 	liveRoot := filepath.Join(dir, "live")
@@ -237,23 +239,24 @@ func TestEnvelopeRestoreEndToEndOnCleanState(t *testing.T) {
 	}
 	// A request steering the restore at a different live root — for
 	// example the vault directory — is refused before any effect.
-	host2, _, _ := newEnvelopeHost(t, []ed25519.PublicKey{pub})
-	host2.SetLiveRoot(liveRoot)
+	// Staging belongs to the host. A fresh host would reject the ID
+	// before reaching the live-root check.
+	exec.ran = false
 	steered, _ := json.Marshal(restore2Request{
 		ID: staged.ID, BackupRoot: backupRoot,
 		LiveRoot: filepath.Join(dir, "vault"),
 		BackupID: "restore-steered", SourceRev: "rev-1", LiveRev: "rev-1",
 	})
 	rec4 := httptest.NewRecorder()
-	host2.ServeHTTP(rec4, httptest.NewRequest(http.MethodPost, BackupRestore2Path, bytes.NewReader(steered)))
-	if rec4.Code != http.StatusForbidden {
+	host.ServeHTTP(rec4, httptest.NewRequest(http.MethodPost, BackupRestore2Path, bytes.NewReader(steered)))
+	if rec4.Code != http.StatusForbidden || !strings.Contains(rec4.Body.String(), "backup_live_root_untrusted") || exec.ran {
 		t.Fatalf("a steered live root must be refused, got %d: %s", rec4.Code, rec4.Body.String())
 	}
 	// An unwired host is fail-closed outright.
-	host3, _, _ := newEnvelopeHost(t, []ed25519.PublicKey{pub})
+	host.SetLiveRoot("")
 	rec5 := httptest.NewRecorder()
-	host3.ServeHTTP(rec5, httptest.NewRequest(http.MethodPost, BackupRestore2Path, bytes.NewReader(reqBody)))
-	if rec5.Code != http.StatusForbidden {
+	host.ServeHTTP(rec5, httptest.NewRequest(http.MethodPost, BackupRestore2Path, bytes.NewReader(reqBody)))
+	if rec5.Code != http.StatusForbidden || !strings.Contains(rec5.Body.String(), "backup_live_root_untrusted") || exec.ran {
 		t.Fatalf("an unwired live root must fail closed, got %d", rec5.Code)
 	}
 }
