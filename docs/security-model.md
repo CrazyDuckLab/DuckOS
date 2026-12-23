@@ -1,6 +1,10 @@
 # DuckOS security model
 
-> **Beta.3 qualified Router Core:** the UID-0 Agent retains zero effective
+For DuckOS 1.0.2, see the [security policy](../SECURITY.md) for the Agent's
+privileges, dashboard access and vulnerability reporting. The beta reports
+below cover the builds tested at the time.
+
+> **Beta.3 Router Core review.** The UID-0 Agent retains zero effective
 > capabilities and `NoNewPrivileges=yes`. nftables operations use the bounded
 > `duck-nft-launcher` with `CAP_NET_ADMIN` only and `NoNewPrivileges=yes`.
 > SO_PEERCRED authenticates the Unix peer; strict text/JSON validation confines
@@ -8,7 +12,6 @@
 > are filtered server-side. Queue, connection, execution and deadline limits
 > bound resource use. See [qualification and limits](qualification-beta3-final.md).
 
-Status: living threat model; partial identity/observation implementation
 Related decision: [ADR-0002](adr/0002-agent-privilege-boundary.md)
 Requirements source: [`product-spec-1.0.md`](product-spec-1.0.md)
 

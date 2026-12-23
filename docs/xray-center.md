@@ -1,9 +1,11 @@
 # DuckOS Xray Center
 
-Status: development branch `develop/xray-center`, baseline `41921c3`
-(develop/beta4-router-core). Nothing on this branch is published;
-live qualification on Linux and against real clients is pending and
-is called out explicitly below.
+В [руководстве по Xray для DuckOS 1.0.2](user/xray.md) описано, где найти
+сервер и как проверить подключение клиента.
+
+Ниже — история разработки в ветке `develop/xray-center` от коммита
+`41921c3` (`develop/beta4-router-core`). Результаты испытаний и список
+открытых задач относятся к сборкам, указанным в каждом разделе.
 
 ## Что это
 

@@ -1,15 +1,36 @@
 # Privacy and network egress
 
-DuckOS is a **local-first** network operating platform. This page
-documents, from source and runtime evidence, the categories of
-network traffic a V1 beta (`v0.1.0-beta.2`) installation actually
-generates — and what it deliberately does not generate.
+## DuckOS 1.0.2
+
+The [one-command installation](install.md) fetches `get.sh` from GitHub.
+The [release script](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.2/get.sh)
+downloads the archive for your architecture over HTTPS and checks its SHA-256
+digest. Both `--download` and `--check` fetch the archive without installing packages.
+
+During installation, `get.sh` runs `apt-get update` and installs prerequisites
+from the host's configured APT repositories. The [installer in the archive](../scripts/install.sh)
+can also request missing packages for routing (`frr`), DNS and DHCP (`dnsmasq`),
+WAN connections (`ppp`, `xl2tpd`), Wi-Fi (`hostapd`, `iw`) and cellular links
+(`modemmanager`). This can happen even when you copy the archive to the host yourself.
+
+The [dashboard](user/getting-started.md) listens on the router's loopback
+address. Configured services and diagnostics can still send traffic. For
+example, [dynamic DNS](../internal/ddns/updater.go) can contact a provider's
+API, and [Speed Lab](../internal/speedlab/speedlab_linux.go) can send probes
+to a selected target. See [updates and rollback](user/updates-and-rollback.md)
+for the separate procedure for signed `.duck` packages.
+
+## Historical review of `v0.1.0-beta.2`
+
+The rest of this page records the beta.2 review. Its package list, endpoint
+search and telemetry findings apply only to that build. The review did not
+cover the 1.0.2 release.
 
 The classification is evidence-backed. Every category below links
 either to a documented behaviour in the supported installer, the public
 API, or the product source.
 
-## At a glance
+### Beta.2 at a glance
 
 | Traffic category | Present in `v0.1.0-beta.2`? |
 |---|---|
@@ -24,7 +45,7 @@ API, or the product source.
 | User-configured traffic (WireGuard, Xray, DNS forwarders, subscriptions) | **Yes, by configuration.** Whatever the administrator configures and confirms through Safe Apply. |
 | First-install prerequisite install | **Possibly.** Before running the DuckOS installer, an administrator on a bare Debian host may run `apt-get install` to provide build / runtime prerequisites (`python3`, `iproute2`, `nftables`, `curl`, `ca-certificates`, `passwd`, `coreutils`, `findutils`). This is an administrator action, not DuckOS-initiated. |
 
-## What V1 beta traffic actually looks like
+## Beta.2 network traffic
 
 ### Runtime DuckOS traffic
 
@@ -50,7 +71,7 @@ No code path in the Engine or the Agent contacts a remote
 endpoint to retrieve product telemetry, crash data, or model /
 analytics data.
 
-### Installation / package-manager traffic
+### Beta.2 installation and package-manager traffic
 
 The supported installer (`install.sh`) is the only place V1 beta
 talks to `apt-get`. It does so **once**, **opportunistically**, and
@@ -116,7 +137,7 @@ If you operate DuckOS behind a network egress filter or a corporate
 proxy, DuckOS V1 beta should produce no logs of "telemetry" attempts,
 because it does not make any.
 
-## Browser-side behaviour
+## Beta.2 browser behaviour
 
 The SPA bundled with the installed DuckOS service is served from the
 device itself. It calls only `/api/v1/...` on `127.0.0.1:8080`. There
@@ -127,7 +148,7 @@ If you view the SPA's network activity in your browser developer
 tools (for example through the SSH tunnel), every documented request
 targets `127.0.0.1:8080`.
 
-## Static review notes
+## Beta.2 static review notes
 
 This section records what was inspected to write the categories above.
 It is a snapshot, not a permanent certification.
@@ -169,7 +190,7 @@ finds only:
 No SDK, vendor SDK, or remote endpoint is wired into the installed
 runtime.
 
-## What you can do to verify
+## Verification steps for beta.2
 
 You can independently reproduce the claims above:
 
@@ -184,12 +205,10 @@ You can independently reproduce the claims above:
   only loopback hostnames (`agent`, `runtime`, `restore`) refer to
   local Unix-socket aliases.
 
-## Caveats and what is NOT proven by this page
+## Limits of the beta.2 review
 
-- This page describes the **current** V1 beta. A later release may
-  add an explicit opt-in telemetry path, an auto-update channel, or
-  a metrics-export feature. When that happens, this page will be
-  updated.
+- Review the source and network activity of the build you run before
+  relying on the beta.2 findings.
 - A user-configured subsystem (WireGuard / Xray / DNS / routing
   protocols / published services) **does** produce egress traffic.
   This page does not enumerate those.

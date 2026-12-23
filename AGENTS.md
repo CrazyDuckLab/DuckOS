@@ -187,8 +187,8 @@ freshness, no component health, no time trust.
 
 # 11. Backend rules
 
-- Go 1.27.1. Repository-local toolchains (`make deps`) — never require a
-  system-wide Go install beyond the bootstrap script.
+- Use the repository-local Go 1.27.5 toolchain pinned in [`.go-version`](.go-version).
+  Run `make deps` without requiring a system-wide Go installation.
 - All mutations to /etc, kernel state, services, or the network go
   through a Linux adapter. No inline shell, no `exec.Command("sh", ...)`
   in the Engine or API layers.

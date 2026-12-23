@@ -1,10 +1,11 @@
 # DuckOS update system
 
-Status: beta.4 implemented foundations plus the broader target specification
+The DuckOS 1.0.2 `.tar.gz` archives are for fresh installations. If DuckOS is
+already running, keep its configuration and follow [updates and rollback](user/updates-and-rollback.md).
+An in-place update requires a signed `.duck` package and trusted keys.
 
-**Beta.2 is fresh-install-only. No beta.1 → beta.2 in-place upgrade is qualified.**
-The public tarballs are installer payloads, not signed `.duck` updates.
-Last updated: 2026-10-31
+The beta.4 implementation notes below date from 31 October 2026. Beta.2
+supported fresh installs only. No beta.1 → beta.2 in-place upgrade was qualified.
 
 This document defines the safety contract for DuckOS software updates. The
 beta.4 implementation is described separately below. Broader migration and
