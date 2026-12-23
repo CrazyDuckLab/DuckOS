@@ -1,19 +1,19 @@
 <p align="center">
-  <img src="docs/assets/presentation/duckos-v1.png" width="100%" alt="DuckOS 1.0.1 для Debian 13">
+  <img src="docs/assets/presentation/duckos-v1.png" width="100%" alt="DuckOS 1.0.2 для Debian 13">
 </p>
 
 <h1 align="center">DuckOS</h1>
 <p align="center"><strong>Маршрутизатор на Debian 13</strong><br>Панель работает на самом роутере. Для управления сетью достаточно браузера, учётная запись в облаке не нужна.</p>
 
 <p align="center">
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.1/duckos-v1.0.1-linux-amd64.tar.gz"><img src="docs/assets/presentation/amd64.svg" width="29%" alt="Скачать AMD64"></a>
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.1/duckos-v1.0.1-linux-arm64.tar.gz"><img src="docs/assets/presentation/arm64.svg" width="29%" alt="Скачать ARM64"></a>
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.1/duckos-v1.0.1-linux-armv7.tar.gz"><img src="docs/assets/presentation/armv7.svg" width="29%" alt="Скачать ARMv7"></a>
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.2/duckos-v1.0.2-linux-amd64.tar.gz"><img src="docs/assets/presentation/amd64.svg" width="29%" alt="Скачать AMD64"></a>
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.2/duckos-v1.0.2-linux-arm64.tar.gz"><img src="docs/assets/presentation/arm64.svg" width="29%" alt="Скачать ARM64"></a>
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.2/duckos-v1.0.2-linux-armv7.tar.gz"><img src="docs/assets/presentation/armv7.svg" width="29%" alt="Скачать ARMv7"></a>
 </p>
 <p align="center">
   <a href="docs/user/quick-start-ru.md"><b>Установка</b></a> &nbsp;·&nbsp;
   <a href="docs/user/network-ru.md">Настройка сети</a> &nbsp;·&nbsp;
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/tag/v1.0.1">Выпуск и контрольные суммы</a> &nbsp;·&nbsp;
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/tag/v1.0.2">Выпуск и контрольные суммы</a> &nbsp;·&nbsp;
   <a href="README.md">English</a>
 </p>
 
@@ -32,13 +32,13 @@
 
 ## Установка
 
-На будущий роутер нужна чистая Debian 13 с systemd, curl и корневыми сертификатами. Сохраните доступ к консоли на случай обрыва SSH. Если на машине уже работает VPN или маршрутизатор, возьмите для проверки другую.
+Подключите хотя бы одну сетевую карту. Для установки нужна чистая Debian 13 с systemd, curl и корневыми сертификатами. Сохраните доступ к консоли на случай обрыва SSH. Если на машине уже работает VPN или маршрутизатор, возьмите для проверки другую.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/CrazyDuckLab/DuckOS/main/get.sh | sudo bash
 ```
 
-Сверьте имя машины и введите `yes`. [Установщик](get.sh) выберет архив под архитектуру системы, проверит SHA-256, установит пакеты и включит systemd-networkd. Запуском FRR и WireGuard теперь управляет DuckOS. Порты WAN и LAN вы назначаете отдельно.
+Сверьте имя машины и введите `yes`. [Установщик](https://github.com/CrazyDuckLab/DuckOS/blob/main/get.sh) выберет архив под архитектуру системы, проверит SHA-256, установит пакеты и включит systemd-networkd. Запуском FRR и WireGuard теперь управляет DuckOS. Порты WAN и LAN вы назначаете отдельно.
 
 После установки откройте терминал **на своём компьютере**. Вместо `user@192.0.2.10` укажите логин SSH и адрес роутера.
 
@@ -86,4 +86,4 @@ ssh -N -L 8080:127.0.0.1:8080 user@192.0.2.10
 
 Если ваш роутер работает на DuckOS, буду рад звезде на GitHub.
 
-[Что нового в 1.0.1](docs/release-notes.md#на-русском) · [Руководство со снимками экрана](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.1/DuckOS-guide-RU.html) · [Архитектура (EN)](docs/architecture.md) · [Безопасность (EN)](SECURITY.md) · [Лицензия](LICENSE)
+[Что нового в 1.0.2](docs/release-notes.md#на-русском) · [Руководство со снимками экрана](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.2/DuckOS-guide-RU.html) · [Архитектура (EN)](docs/architecture.md) · [Безопасность (EN)](SECURITY.md) · [Лицензия](LICENSE)

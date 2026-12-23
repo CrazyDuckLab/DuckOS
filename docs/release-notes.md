@@ -1,25 +1,27 @@
-# DuckOS 1.0.1
+# DuckOS 1.0.2
 
-On some machines, WireGuard tried to start before the agent had created its working directory. The web panel could open while WireGuard was still restarting. The agent now prepares that directory before systemd starts the launcher.
+On a fresh VM with only the loopback interface (`lo`), the installer used to stop with an assertion error after it had already written files. It now checks the adapters first. Attach a network adapter, check that it appears in `ip -br link` and run the installer again. If a previous attempt left files on the machine, follow the [recovery guide](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.2/docs/user/recovery.md) before retrying.
 
-The installer also starts the route, traffic control and link services immediately. It checks all eight services, six launcher sockets and the authenticated API before it reports success.
-
-The system overview now identifies stable packages as `production`. Development builds still show `test`.
+On narrow phones the language and theme selectors used to push the page sideways. Both controls now fit above the owner setup and sign-in forms. The layout tests cover four languages and screen widths from 320 to 1440 pixels.
 
 ## Install on Debian 13
 
-Run this in Bash on a fresh machine with systemd, curl and console access. Check the hostname before you type `yes`. The [script](https://github.com/CrazyDuckLab/DuckOS/blob/main/get.sh) installs dependencies, enables systemd-networkd and takes over startup for FRR and WireGuard.
+Use a fresh machine with systemd, curl, CA certificates, a network adapter and console access. Review [the installer](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.2/get.sh) and check the hostname before typing `yes`. DuckOS enables systemd-networkd and takes over startup for FRR and WireGuard.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/CrazyDuckLab/DuckOS/main/get.sh | sudo bash
+curl -fsSL https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.2/get.sh | sudo bash
 ```
 
-The command follows the current release. To install this exact version by hand, [verify the 1.0.1 archive](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.1/docs/install.md#manual-installation). For an existing installation, see [updates and rollback](https://github.com/CrazyDuckLab/DuckOS/blob/main/docs/user/updates-and-rollback.md). Do not clear the router’s configuration to force a fresh install.
+[Manual installation and checksums](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.2/docs/install.md#manual-installation) · [Platform coverage](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.2/docs/compatibility.md) · [Previous release](https://github.com/CrazyDuckLab/DuckOS/releases/tag/v1.0.1)
+
+Already running DuckOS? Keep your configuration. The archives below are for fresh installs. [In-place updates](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.2/docs/user/updates-and-rollback.md) require a signed `.duck` package.
 
 ## На русском
 
-В версии 1.0.0 панель иногда открывалась раньше, чем запускался WireGuard. Теперь агент заранее создаёт нужный каталог. После установки можно сразу настраивать маршруты, интерфейсы и ограничение скорости. Перезагрузка для этого не нужна. В обзоре системы у стабильного выпуска теперь указано `production` вместо `test`.
+Раньше на виртуальной машине без сетевой карты установщик успевал записать часть файлов и падал с ошибкой `AssertionError`. Теперь он проверяет сеть в самом начале. Если команда `ip -br link` показывает только `lo`, подключите сетевой адаптер и повторите установку. Если после прошлой попытки остались файлы, сначала откройте [инструкцию по восстановлению](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.2/docs/user/recovery.md).
 
-[Первый вход и настройка](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.1/docs/user/quick-start-ru.md) · [Инструкция со снимками экрана](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.1/DuckOS-guide-RU.html)
+На телефоне переключатели языка и темы выходили за правый край экрана. Теперь при создании учётной записи владельца и при входе оба переключателя помещаются на экране даже при ширине 320 пикселей.
 
-[Platform coverage](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.1/docs/compatibility.md) · [Previous release](https://github.com/CrazyDuckLab/DuckOS/releases/tag/v1.0.0)
+Команда выше подходит для чистой Debian 13. Для обновления работающего роутера нужен подписанный пакет `.duck`. Сохраните действующую конфигурацию.
+
+[Установка и первый вход](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.2/docs/user/quick-start-ru.md) · [Руководство со снимками экрана](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.2/DuckOS-guide-RU.html)

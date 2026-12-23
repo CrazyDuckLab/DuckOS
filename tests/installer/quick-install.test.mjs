@@ -33,7 +33,9 @@ test('bootstrap pairs the Debian ABI with a compatible kernel and release digest
     assert.equal(arch, expected);
     assert.match(digest, /^[0-9a-f]{64}$/);
     if (process.env.DUCKOS_ARCHIVE_SUMS) {
-      const file = 'duckos-v1.0.1-linux-' + arch + '.tar.gz';
+      const release = script.match(/\bversion=(v\d+\.\d+\.\d+)\b/)?.[1];
+      assert.ok(release, 'bootstrap version');
+      const file = 'duckos-' + release + '-linux-' + arch + '.tar.gz';
       const sums = readFileSync(process.env.DUCKOS_ARCHIVE_SUMS, 'utf8').split('\n');
       assert.ok(sums.includes(digest + '  ' + file), file);
     }

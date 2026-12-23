@@ -22,4 +22,4 @@ Check the active management path and confirm that the administrator has console 
 
 Do not suggest deleting configuration, identity files or the journal to force the installer to run. Use the [update guide](../user/updates-and-rollback.md) for installed systems. Never ask for passwords, tokens, private keys, complete client files, private subscription links or unredacted diagnostics.
 
-The earlier [task map](task-map.md), [recipes](setup-recipes.md) and [diagnostic tree](troubleshooting.md) describe beta builds. For 1.0.1 follow the user guide linked above.
+The earlier [task map](task-map.md), [recipes](setup-recipes.md) and [diagnostic tree](troubleshooting.md) describe beta builds. For 1.0.2 follow the user guide linked above.

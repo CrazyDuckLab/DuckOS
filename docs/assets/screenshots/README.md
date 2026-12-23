@@ -1,4 +1,6 @@
-# DuckOS v1.0.1 · Gallery
+# DuckOS v1.0.2 · Gallery
+
+These examples include earlier builds. The version and layout on your router may differ.
 
 ## Full mode
 

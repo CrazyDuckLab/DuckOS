@@ -20,10 +20,26 @@ select_package() {
   esac
 }
 
+# The bootstrap may run before iproute2 and Python are installed. Check
+# sysfs before downloading the archive or installing any prerequisites.
+require_network_interface() {
+  local link name mac
+  for link in /sys/class/net/*; do
+    name=${link##*/}
+    [[ $name != lo && $name != ducklab-* && $name =~ ^[a-z][a-z0-9-]{0,14}$ ]] || continue
+    [[ -r "$link/address" ]] || continue
+    IFS= read -r mac < "$link/address" || continue
+    [[ $mac =~ ^[[:xdigit:]][02468aAcCeE](:[[:xdigit:]]{2}){5}$ && $mac != 00:00:00:00:00:00 ]] || continue
+    return 0
+  done
+  fail 'No eligible network interface. Attach a network adapter with a unique unicast MAC address and retry.'
+}
+
 fresh_host() {
   local p
   [[ $EUID -eq 0 ]] || fail 'Run as root or use sudo.'
   [[ -d /run/systemd/system && $(< /proc/1/comm) == systemd ]] || fail 'Boot Debian 13 with systemd before installing.'
+  require_network_interface
   for p in /opt/duckos /etc/duckos /var/lib/duckos /var/lib/duckos-* /usr/libexec/duckos /etc/duckos-dnsmasq /run/duckos-* /etc/systemd/system/duck-*.service* /usr/lib/systemd/system/duck-*.service*; do
     [[ ! -e "$p" && ! -L "$p" ]] || fail "Found $p. This installer is for a fresh host only. See the recovery guide."
   done

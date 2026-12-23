@@ -1,19 +1,19 @@
 <p align="center">
-  <img src="docs/assets/presentation/duckos-v1.png" width="100%" alt="DuckOS 1.0.1 for Debian 13">
+  <img src="docs/assets/presentation/duckos-v1.png" width="100%" alt="DuckOS 1.0.2 for Debian 13">
 </p>
 
 <h1 align="center">DuckOS</h1>
 <p align="center"><strong>A router for Debian 13</strong><br>Manage your network from a browser. The panel runs on the router and works without a cloud account.</p>
 
 <p align="center">
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.1/duckos-v1.0.1-linux-amd64.tar.gz"><img src="docs/assets/presentation/amd64.svg" width="29%" alt="Download AMD64"></a>
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.1/duckos-v1.0.1-linux-arm64.tar.gz"><img src="docs/assets/presentation/arm64.svg" width="29%" alt="Download ARM64"></a>
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.1/duckos-v1.0.1-linux-armv7.tar.gz"><img src="docs/assets/presentation/armv7.svg" width="29%" alt="Download ARMv7"></a>
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.2/duckos-v1.0.2-linux-amd64.tar.gz"><img src="docs/assets/presentation/amd64.svg" width="29%" alt="Download AMD64"></a>
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.2/duckos-v1.0.2-linux-arm64.tar.gz"><img src="docs/assets/presentation/arm64.svg" width="29%" alt="Download ARM64"></a>
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.2/duckos-v1.0.2-linux-armv7.tar.gz"><img src="docs/assets/presentation/armv7.svg" width="29%" alt="Download ARMv7"></a>
 </p>
 <p align="center">
   <a href="docs/install.md"><b>Install</b></a> &nbsp;·&nbsp;
   <a href="docs/user/README.md">User guide</a> &nbsp;·&nbsp;
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/tag/v1.0.1">Release notes &amp; checksums</a> &nbsp;·&nbsp;
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/tag/v1.0.2">Release notes &amp; checksums</a> &nbsp;·&nbsp;
   <a href="README.ru.md">На русском</a>
 </p>
 
@@ -32,13 +32,13 @@ Try it on a spare computer or a VM. Leave your current router in place and use o
 
 ## Install DuckOS
 
-On a **fresh Debian 13** machine with systemd, curl, CA certificates and console access, run this in Bash.
+On a **fresh Debian 13** machine with at least one network adapter, systemd, curl, CA certificates and console access, run this in Bash.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/CrazyDuckLab/DuckOS/main/get.sh | sudo bash
 ```
 
-Check the hostname before you type `yes`. The [installer](get.sh) selects AMD64, ARM64 or ARMv7, verifies the archive against a pinned SHA-256 and installs the required packages. DuckOS enables systemd-networkd and takes over startup for FRR and WireGuard. Use the [update guide](docs/user/updates-and-rollback.md) if DuckOS is already installed.
+Check the hostname before you type `yes`. The [installer](https://github.com/CrazyDuckLab/DuckOS/blob/main/get.sh) selects AMD64, ARM64 or ARMv7, verifies the archive against a pinned SHA-256 and installs the required packages. DuckOS enables systemd-networkd and takes over startup for FRR and WireGuard. Use the [update guide](docs/user/updates-and-rollback.md) if DuckOS is already installed.
 
 The installer leaves your LAN and WAN assignments up to you. To open the panel, run this on **your computer**, replacing the example SSH login and address.
 
@@ -97,4 +97,4 @@ If you run DuckOS on your router, I’d appreciate a star on GitHub.
 
 ## По-русски
 
-[Обзор DuckOS на русском](README.ru.md) · [Установка и первый вход](docs/user/quick-start-ru.md) · [Руководство со снимками экрана](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.1/DuckOS-guide-RU.html) · [Скачать DuckOS](https://github.com/CrazyDuckLab/DuckOS/releases/latest)
+[Обзор DuckOS на русском](README.ru.md) · [Установка и первый вход](docs/user/quick-start-ru.md) · [Руководство со снимками экрана](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.2/DuckOS-guide-RU.html) · [Скачать DuckOS](https://github.com/CrazyDuckLab/DuckOS/releases/latest)

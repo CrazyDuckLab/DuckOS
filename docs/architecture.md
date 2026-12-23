@@ -1,6 +1,6 @@
 # DuckOS architecture
 
-> The [beta.3 audit](qualification-beta3-final.md) describes an earlier problem with direct nftables calls. DuckOS 1.0.1 uses a separate nftables launcher. The Agent still runs with zero effective Linux capabilities. See the [security policy](../SECURITY.md) and [installation checks](install.md#preflight-and-install).
+> The [beta.3 audit](qualification-beta3-final.md) describes an earlier problem with direct nftables calls. DuckOS 1.0.2 uses a separate nftables launcher. The Agent still runs with zero effective Linux capabilities. See the [security policy](../SECURITY.md) and [installation checks](install.md#preflight-and-install).
 
 Status: target architecture; current implementation snapshot is recorded in the source tree (`internal/`) and ADRs in `docs/adr/`
 

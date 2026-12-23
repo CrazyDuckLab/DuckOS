@@ -1,6 +1,6 @@
 # DuckOS
 
-> DuckOS runs on Debian 13 and manages a router through a local web panel, API and CLI. The current release is v1.0.1. The repository uses GPL-3.0-only.
+> DuckOS runs on Debian 13 and manages a router through a local web panel, API and CLI. The current release is v1.0.2. The repository uses GPL-3.0-only.
 
 ## Getting started
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.0.2
+
+- Check network interfaces before writing files. On a loopback-only host the installer explains how to retry with a network adapter.
+- Keep the language and theme selectors within the screen on phones during owner setup and sign-in.
+
 ## v1.0.1
 
 - Show `production` in the system overview for stable release packages.

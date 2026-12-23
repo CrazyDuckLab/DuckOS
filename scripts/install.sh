@@ -526,6 +526,63 @@ for entry in /opt /var/lib; do
   available_kib=$(df -Pk "$entry" | awk 'END {print $4}')
   [[ "$available_kib" =~ ^[0-9]+$ && "$available_kib" -ge "$required_kib" ]] || fail "Insufficient free space on $entry (payload copies plus 256 MiB reserve required)."
 done
+# Network recovery runs before systemd-networkd and requires a valid
+# enrollment. Build it once during read-only preflight, including --check.
+network_enrollment() {
+  ip -j link show | python3 -c '
+import datetime, json, os, re, sys
+try:
+  rows = json.load(sys.stdin)
+except ValueError:
+  sys.exit("Cannot read the network interface list from ip.")
+if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+  sys.exit("Invalid network interface list from ip.")
+out = []
+names, macs = set(), set()
+for r in rows:
+  name = r.get("ifname") or ""
+  if name == "lo" or name.startswith("ducklab-") or r.get("link_type") == "loopback":
+    continue
+  # The interface name is both a Linux link name and the Agent binding ID.
+  if not re.fullmatch(r"[a-z][a-z0-9-]{0,14}", name):
+    continue
+  mac = (r.get("address") or "").lower()
+  if not re.fullmatch(r"[0-9a-f][02468ace](:[0-9a-f]{2}){5}", mac) or mac == "00:00:00:00:00:00":
+    continue
+  if name in names or mac in macs:
+    sys.exit("Duplicate network interface name or MAC address. Check the host network configuration.")
+  names.add(name)
+  macs.add(mac)
+  # A physical NIC that already carries an active non-DuckOS DHCP lease
+  # (typically from dhcpcd on the management interface) stays under that
+  # manager. The Agent owns the durable identity for cross-manager
+  # accounting, but Safe Apply must never render, replace, or reload
+  # the networkd profile for the link. Migration is an explicit operator
+  # workflow that flips this flag.
+  lease = os.path.join("/var/lib/dhcpcd", name + ".lease")
+  external = os.path.exists(lease)
+  entry = {"id": name, "name": name, "mac": mac}
+  if external:
+    entry["externallyManaged"] = True
+  out.append(entry)
+if not out:
+  sys.exit("No eligible network interface. Attach a network adapter with a unique unicast MAC address and retry.")
+if len(out) > 64:
+  sys.exit("DuckOS supports up to 64 enrolled interfaces.")
+print(json.dumps({
+  "version": 1,
+  "createdAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+  "physical": out,
+  "vlanNames": [],
+  "firewallTable": "inet duckos",
+  "routingTables": [10000],
+  "policyRouting": True,
+  "networkdReload": True,
+}, indent=2, sort_keys=True))
+'
+}
+enroll_payload=$(network_enrollment) || fail 'Cannot prepare network enrollment. Check the interfaces with ip -j link show.'
+
 if [[ "$mode" == check ]]; then
   printf 'Read-only preflight passed: %s; Debian 13 %s (%s); clean host.\n' "$version" "$host_arch" "$expected_host_target"
   exit 0
@@ -839,49 +896,10 @@ duckos_mask_native_wg_quick() {
 }
 duckos_mask_native_wg_quick || true
 
-# Provision the production network enrollment from real host state.
-# Reads physical NIC MACs via `ip -j link show`, filters out loopback and
-# qualification fixtures (anything starting with ducklab-), and writes a
-# strictly-owned, mode 0600 enrollment document at
-# /var/lib/duckos-agent/enrollment.json. Idempotent: a valid existing
-# enrollment is left alone; a missing or invalid one is (re)written. This
-# is the only legitimate production path that brings the Agent's managed
-# routing subsystem from "network service is not enabled" to admitted.
+# Install only the document validated during preflight. Never overwrite
+# an unsafe enrollment that appeared after the clean-host check.
 enroll_root_dir=/var/lib/duckos-agent
 enroll_file=$enroll_root_dir/enrollment.json
-enroll_physical_json=''
-if command -v ip >/dev/null 2>&1; then
-  enroll_physical_json=$(ip -j link show 2>/dev/null | python3 -c '
-import json, os, sys
-try:
-  rows = json.load(sys.stdin)
-except Exception:
-  rows = []
-out = []
-for r in rows:
-  name = r.get("ifname", "")
-  if not name or name == "lo" or name.startswith("ducklab-"):
-    continue
-  if r.get("link_type", "") == "loopback":
-    continue
-  mac = (r.get("address") or "").lower()
-  if not mac or mac == "00:00:00:00:00:00":
-    continue
-  # A physical NIC that already carries an active non-DuckOS DHCP lease
-  # (typically from dhcpcd on the management interface) stays under that
-  # manager. The Agent owns the durable identity for cross-manager
-  # accounting, but Safe Apply must never render, replace, or reload
-  # the networkd profile for the link. Migration is an explicit operator
-  # workflow that flips this flag.
-  lease = os.path.join("/var/lib/dhcpcd", name + ".lease")
-  external = os.path.exists(lease)
-  entry = {"id": name, "name": name, "mac": mac}
-  if external:
-    entry["externallyManaged"] = True
-  out.append(entry)
-print(json.dumps({"physical": out}))
-' 2>/dev/null || echo '')
-fi
 enroll_install=true
 if [[ -f "$enroll_file" ]]; then
   if [[ "$(stat -c '%u' "$enroll_file")" == "0" ]] && \
@@ -908,32 +926,11 @@ PYEOF
   fi
 fi
 if [[ "$enroll_install" == true ]]; then
-  if [[ -z "$enroll_physical_json" || "$enroll_physical_json" == '{"physical":[]}' ]]; then
-    printf 'DuckOS installer: no eligible physical NICs found; managed routing will stay disabled.\n' >&2
-  else
-    enroll_now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-    umask 077
-    enroll_payload=$(printf 'PHYSICAL_JSON=%s\n' "$enroll_physical_json" | PHYSICAL_JSON="$enroll_physical_json" python3 -c '
-import json, os, sys
-created_at = sys.argv[1]
-doc = {
-  "version": 1,
-  "createdAt": created_at,
-  "physical": json.loads(os.environ["PHYSICAL_JSON"])["physical"],
-  "vlanNames": [],
-  "firewallTable": "inet duckos",
-  "routingTables": [10000],
-  "policyRouting": True,
-  "networkdReload": True,
-}
-sys.stdout.write(json.dumps(doc, indent=2, sort_keys=True))
-sys.stdout.write("\n")
-' "$enroll_now")
-    umask 077
-    printf '%s\n' "$enroll_payload" > "$enroll_file"
-    chmod 0600 "$enroll_file"
-    chown root:root "$enroll_file"
-    python3 - "$enroll_file" << 'PYEOF'
+  umask 077
+  printf '%s\n' "$enroll_payload" > "$enroll_file"
+  chmod 0600 "$enroll_file"
+  chown root:root "$enroll_file"
+  python3 - "$enroll_file" << 'PYEOF'
 import json, sys
 with open(sys.argv[1]) as f:
   e = json.load(f)
@@ -942,9 +939,8 @@ assert e["firewallTable"] == "inet duckos"
 assert len(e["physical"]) >= 1
 assert all(b["id"] and b["name"] and b["mac"] for b in e["physical"])
 PYEOF
-  fi
 fi
-unset enroll_physical_json enroll_install enroll_now enroll_payload
+unset enroll_install enroll_payload
 
 # Mark the Agent's network state directory as fresh-install-prepared. The
 # production Agent owns its state journal (`state.OpenExisting`) and refuses
