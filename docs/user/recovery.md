@@ -34,10 +34,9 @@ If the panel reports that recovery is required, keep the current evidence and us
 
 ## Update rollback
 
-The update supervisor keeps the previous `.duck` package on disk. If the new version fails to start or the Engine or Agent does not pass its startup checks before the deadline, the supervisor attempts to restore the previous version.
+A fresh installation may have no previous release. [Enable signed updates](updates-and-rollback.md) with a package matching the installed version and architecture. The supervisor uses that verified release for recovery if the next one fails its startup checks.
 
-See [`docs/update-system.md`](../update-system.md) for the full
-contract and the `Active + Previous` invariant.
+For a manual rollback, check which previous release is available before confirming the change. After services restart, sign in again and check the running version and commit. If the result is unclear, keep console access, inspect `duck-updater.service` and preserve the update journal. See [how the supervisor handles recovery](../updater-supervisor.md).
 
 ## Owner reset
 

@@ -1,4 +1,4 @@
-# DuckOS v1.0.3 · Gallery
+# DuckOS v1.0.4 · Gallery
 
 These examples include earlier builds. The version and layout on your router may differ.
 

@@ -1,6 +1,6 @@
 # DuckOS Troubleshooting Guide for Assistants
 
-> Historical notes for the 0.1 beta series. For DuckOS 1.0.3, follow the [current user guide](../user/README.md) and [installation instructions](../install.md).
+> Most of this guide records the 0.1 beta series. The [update checks](#decision-tree-update-issue) below cover DuckOS 1.0.4. For other tasks, follow the [current user guide](../user/README.md) and [installation instructions](../install.md).
 
 This document is for AI assistants and automation agents helping
 DuckOS users diagnose problems. It is decision-oriented, not a Linux
@@ -199,25 +199,16 @@ WireGuard page is empty / showing errors / peers cannot connect
 
 ## Decision tree: Update issue
 
-```
-Update did not apply / the device does not surface new releases
-│
-├─ Auto-update channel is NOT available in V1 beta.
-│   └─ There is no public update server. Updates are signed .duck
-│       payloads applied manually through the documented flow.
-│
-├─ Rollback triggered automatically:
-│   └─ The supervisor rolled back to Previous because the new Active
-│       did not reach steady state within the configured window.
-│       Inspect the journal on the device.
-│
-├─ Need to roll back manually:
-│   └─ Full Mode → Updates → Update system, OR the CLI:
-│       sudo duck upgrade rollback (logged in the audit log).
-│
-└─ Need to roll back because the device is non-functional:
-    └─ Reboot — boot recovery reconstructs Active + Previous.
-```
+Start with `/opt/duckos/current/BUILD-INFO.json` and the [update guide](../user/updates-and-rollback.md). Keep console access during a restart.
+
+| What the operator sees | What to check |
+| --- | --- |
+| No new version appears | DuckOS does not poll GitHub. Download the signed `.duck` for the device architecture. Follow v1.0.2 → v1.0.3 → v1.0.4 from the installed version. |
+| The updater has never been enabled | Verify `enable-updates.sh` and run it once with the package for the **currently installed** version. Keep any existing keys and updater state intact. |
+| The package is refused | Check the version, architecture, trusted key, available space and package integrity. The installer archives ending in `.tar.gz` are for fresh hosts. |
+| Activation or rollback returned `accepted` | Allow the services to restart. Sign in again and compare `GET /api/v1/upgrade` with the running version and commit from `GET /api/v1/ready`. Older dashboards may report success before these checks finish. Avoid repeating a request while the result is uncertain. |
+| The operator needs the previous version | Check the previous release ID first. As Owner, open **System → Updates**, choose rollback and confirm. Check the result after the restart. [`duck upgrade`](../cli-api.md) only reads status. |
+| The dashboard is unavailable | Use the console to inspect `duck-updater.service`, `duck-agent.service` and `duck-api.service`. Preserve the journal and signed packages. Follow [recovery](../user/recovery.md) before attempting another change. |
 
 **Related documentation:**
 
@@ -277,8 +268,8 @@ or production network details.
   contract.
 - Do not advise disabling the forwarding guard
   (`duckos_apply_guard`) to "speed up" an Apply.
-- Do not invent a public update channel or a LAN / mDNS onboarding
-  flow. Neither ships in V1 beta.
+- Signed downloads on GitHub require manual installation. Do not promise
+  automatic updates or LAN / mDNS onboarding.
 - Do not advise running random `wg`, `nft`, `ip`, or `systemctl`
   commands to compensate for a UI limitation. If the canonical doc
   does not say to run it, do not recommend it.

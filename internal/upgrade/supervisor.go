@@ -67,6 +67,8 @@ func (s *Supervisor) Stage(plan Plan) error {
 	defer s.mu.Unlock()
 	s.o.mu.Lock()
 	available := s.o.mutationAvailableLocked()
+	active := s.o.state.Active
+	runningVersion := s.o.runningVersionLocked()
 	s.o.mu.Unlock()
 	if !available {
 		return ErrRecoveryRequired
@@ -77,6 +79,21 @@ func (s *Supervisor) Stage(plan Plan) error {
 	if result := pre.Run(plan); result.Refused {
 		return errors.New("upgrade: package preflight refused: " + result.Reason)
 	}
+	// The independent updater can outlive several application releases.
+	// Its own build version and the operator-selected release ID do not
+	// identify the installed version. Authenticate the committed package
+	// before preparing any files. Initial enrollment has no Active yet.
+	if active != "" {
+		raw, err := s.store.ReadPayload(active)
+		if err != nil {
+			return errors.New("upgrade: active package unavailable")
+		}
+		installed, err := Decode(raw, multiKeyVerifier(s.o.keys))
+		if err != nil || installed.Manifest.Architecture != s.o.arch {
+			return errors.New("upgrade: active package verification failed")
+		}
+		runningVersion = installed.Manifest.TargetVersion
+	}
 	pkg, err := Decode(plan.Payload, multiKeyVerifier(s.o.keys))
 	if err != nil {
 		return err
@@ -84,10 +101,13 @@ func (s *Supervisor) Stage(plan Plan) error {
 	if pkg.Manifest.InputSchema != 1 || pkg.Manifest.OutputSchema != 1 || len(pkg.Manifest.Dependencies) != 0 {
 		return errors.New("upgrade: schema/host migration is not supported by this activation path")
 	}
+	if active != "" && pkg.Manifest.SourceVersion != runningVersion {
+		return errors.New("upgrade: signed source version does not match the active release")
+	}
 	// Downgrade admission: a target older than the running build is
 	// refused unless its signed manifest explicitly declares the
 	// compatible-downgrade capability.
-	if err := AssessDowngrade(s.o.runningVersionLocked(), pkg.Manifest.TargetVersion, pkg.Manifest.Capabilities); err != nil {
+	if err := AssessDowngrade(runningVersion, pkg.Manifest.TargetVersion, pkg.Manifest.Capabilities); err != nil {
 		return err
 	}
 	if err := s.prepare(plan.Release.ID, pkg); err != nil {

@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.4
+
+- Add signed `.duck` packages and a [one-time setup](docs/user/updates-and-rollback.md) with `enable-updates.sh`. The script verifies the installed release against its matching package before enabling the updater. The update path is v1.0.2 → v1.0.3 → v1.0.4.
+- On fresh v1.0.4 installations, the supervisor checks the signed source version of each update against the active release. In-place updates leave the independent supervisor in place.
+- Show when an activation or rollback request is still pending. The Updates page now reports the version and commit from the running API and lets you refresh the status after a restart.
+- Explain the upload steps in English, Russian, German and Spanish. Check the file extension and encoded request size before uploading a package.
+
 ## v1.0.3
 
 - Show owner setup and sign-in in English, Russian, German or Spanish. Carry the chosen language and theme into the dashboard.

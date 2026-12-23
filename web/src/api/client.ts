@@ -351,6 +351,13 @@ export class APIClient {
   fetchHealth(options: FetchOptions = {}) {
     return this.fetch<HealthPayload>(APIClient.ENDPOINTS.health, null, options);
   }
+  fetchReady(options: FetchOptions = {}) {
+    return this.fetch<{
+      status: string;
+      buildVersion?: string;
+      buildCommit?: string;
+    }>(APIClient.ENDPOINTS.ready, null, options);
+  }
   fetchReadiness(options: FetchOptions = {}) {
     return this.fetch<unknown>(APIClient.ENDPOINTS.readiness, null, options);
   }

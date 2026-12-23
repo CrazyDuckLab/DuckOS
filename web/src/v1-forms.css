@@ -346,3 +346,47 @@
   color: var(--v1-text-muted);
   font-size: var(--v1-fs-sm);
 }
+
+/* The updater keeps status, confirmation controls and package fields in flow. */
+.ota-updates {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--v1-s3);
+  overflow-wrap: anywhere;
+}
+.ota-updates .v1-banner,
+.ota-notice {
+  display: block;
+  position: static;
+  padding: var(--v1-s3);
+  border-radius: var(--v1-r2);
+}
+.ota-notice[data-state="good"] {
+  background: var(--v1-good-soft);
+  border-color: var(--v1-good);
+}
+.ota-notice[data-state="bad"] {
+  background: var(--v1-bad-soft);
+  border-color: var(--v1-bad);
+}
+.ota-updates .v4-row {
+  display: flex;
+  gap: var(--v1-s2);
+  flex-wrap: wrap;
+  align-items: center;
+}
+.ota-updates .v1-input,
+.ota-updates .button {
+  min-width: 0;
+  white-space: normal;
+}
+.ota-updates p,
+.ota-updates h3 {
+  margin: 0;
+}
+@media (max-width: 640px) {
+  .ota-updates .ev-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--v1-s1);
+  }
+}

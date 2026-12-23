@@ -1,6 +1,6 @@
 # DuckOS security model
 
-For DuckOS 1.0.3, see the [security policy](../SECURITY.md) for the Agent's
+For DuckOS 1.0.4, see the [security policy](../SECURITY.md) for the Agent's
 privileges, dashboard access and vulnerability reporting. The beta reports
 below cover the builds tested at the time.
 
@@ -224,18 +224,20 @@ operator recovery process are unresolved F-004. Until selected, claims such as
 
 ## Updates and supply chain
 
-Initial DuckOS software update input is a local package, not an automatic
-Internet updater. Local does not mean trusted: before modification the Upgrade
-Engine verifies architecture, compatible release/schema path, space and safety
-reserve, checksums, and signature. A new version is staged beside the active
-one; it never overwrites active in place. The stable invariant is Active + one
-Previous known-working release, with commit only after health verification.
+An Owner uploads a signed `.duck` package. The [one-time setup](user/updates-and-rollback.md)
+pins the public key and verifies the installed release for recovery. Check
+`enable-updates.sh` through an independent trusted source before running it.
 
-Release security must grow to include signed artifacts/metadata,
-architecture-specific CI, dependency and static security checks, and
-provenance/reproducibility where feasible. Installer and lifecycle instructions
-must not rely on blind `curl | sudo sh`. Arbitrary hooks are minimized or
-constrained and audited.
+The supervisor checks the manifest signature, payload digest, architecture,
+schema and available space before staging the candidate beside the running
+release. It commits the switch after verifying the live processes and the
+API build. A fresh installation can have just one release. During an update,
+the previously active release serves as the recovery point.
+
+The signature covers the update package. Fresh installation uses a separate
+[installer and archive checksums](install.md). Review the installer before
+running it as root. The broader release goals include build provenance,
+reproducibility and architecture-specific checks.
 
 Subscription updates are a separate, lower-authority data mechanism. They are
 fetched, parsed, validated, diffed, and atomically activated while preserving

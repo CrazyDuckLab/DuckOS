@@ -4,6 +4,8 @@
 
 The release includes the web panel, the authenticated API and `/opt/duckos/current/bin/duck`. Use the absolute path when the CLI is outside your PATH.
 
+`duck upgrade` reads update status. Use an authenticated session and the access options below. For activation and rollback, sign in as Owner and follow the [update guide](user/updates-and-rollback.md).
+
 ## Build the CLI from source
 
 On a supported developer build host, use a clean checkout of the release tag
@@ -28,6 +30,10 @@ The API binds to loopback at `127.0.0.1:8080`. Access it through the documented
 [SSH forward](install.md). `/api/v1/health` is unauthenticated liveness;
 `/api/v1/ready` and `/api/v1/overview` require bearer authentication. Use an
 enrolled session and protect tokens from command arguments, logs and issues.
+
+On the router, pass `--allow-insecure` for the default HTTP loopback endpoint and `--token-file` for a file containing the current session token. For example, with a private file at `~/.duck/token`, run `/opt/duckos/current/bin/duck upgrade --allow-insecure --output json`.
+
+`GET /api/v1/upgrade` reports the current, candidate and previous releases. Compare the selected release with `buildVersion` and `buildCommit` from `GET /api/v1/ready`. An `accepted` response to an activation or rollback only confirms that the supervisor received the request. Sign in again after the API restarts.
 
 [Shared API contracts](../shared/api/README.md) describe observation, identity,
 network preview and simulation. CLI help is defined in `cmd/duck/main.go`.

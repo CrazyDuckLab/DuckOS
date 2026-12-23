@@ -1,31 +1,33 @@
-# DuckOS 1.0.3
+# DuckOS 1.0.4
 
-Choose English, Russian, German or Spanish before creating the first owner account. The labels, prompts and errors change immediately. The dashboard opens in the same language and theme, and remembers your choices in this browser.
+## Update an existing router
 
-The sign-out button now asks the router to close the session as well as clearing the token from the tab. After the first owner signs out, the next person sees the ordinary sign-in form.
+You can now install a signed `.duck` from GitHub Releases and keep your accounts and network settings. The first time, give the updater the signed copy of your **current** release. It checks the files on disk and saves a verified version to return to.
 
-This release includes the network adapter check and the narrow-screen layout introduced in [1.0.2](https://github.com/CrazyDuckLab/DuckOS/releases/tag/v1.0.2).
+- Running 1.0.3? Follow [setup, update and rollback](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.4/docs/user/updates-and-rollback.md), then upload the 1.0.4 package in Updates.
+- Running 1.0.2? Go through [1.0.3](https://github.com/CrazyDuckLab/DuckOS/releases/tag/v1.0.3) first. Use the same architecture at every step.
+- Services restart. Sign back in and verify the running version, commit and health. Older dashboards can show success as soon as the request is queued.
 
-## Install on Debian 13
+The new Updates page shows the running build and distinguishes a pending request from a confirmed switch. Rollback switches software versions and retains current settings. If you have a custom build, an older release or your own update keys, check compatibility before proceeding.
 
-Use a fresh machine with systemd, curl, CA certificates, a network adapter and console access. Review [the installer](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.3/get.sh) and check the hostname before typing `yes`. DuckOS enables systemd-networkd and takes over startup for FRR and WireGuard.
+## Fresh install on Debian 13
+
+Use `get.sh` or a `.tar.gz` archive only on a fresh machine. Have console access and check the hostname before confirming. DuckOS enables systemd-networkd and manages startup for FRR and WireGuard.
 
 ```bash
-curl -fsSL https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.3/get.sh | sudo bash
+curl -fsSL https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.4/get.sh | sudo bash
 ```
 
-[Manual installation and checksums](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.3/docs/install.md#manual-installation) · [Platform coverage](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.3/docs/compatibility.md) · [Previous release](https://github.com/CrazyDuckLab/DuckOS/releases/tag/v1.0.2)
+[Installation and checksums](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.4/docs/install.md) · [Platform coverage](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.4/docs/compatibility.md)
 
-Already running DuckOS? Keep your configuration. The archives below are for fresh installs. [In-place updates](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.3/docs/user/updates-and-rollback.md) require a signed `.duck` package.
+## Как обновить работающий роутер
 
-## На русском
+В выпуске появились подписанные пакеты `.duck`. При первом подключении службы понадобится пакет **уже установленной версии**. Служба проверит файлы на диске и сохранит этот выпуск для отката. Затем в панели можно выбрать пакет следующей версии.
 
-Теперь язык можно выбрать до создания первой учётной записи. Подписи полей, подсказки и сообщения об ошибках сразу меняются. В панели сохраняются те же язык и тема. Доступны русский, английский, немецкий и испанский.
+- С 1.0.3 переходите на 1.0.4 по [инструкции с командами и ссылками](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.4/docs/user/updates-and-rollback-ru.md).
+- С 1.0.2 сначала перейдите на [1.0.3](https://github.com/CrazyDuckLab/DuckOS/releases/tag/v1.0.3). На каждом шаге выбирайте свою архитектуру.
+- Дождитесь перезапуска служб и войдите в панель снова. Проверьте версию, коммит и результат проверки. Старая панель может сообщить об успехе уже при приёме команды.
 
-При выходе панель удаляет токен из вкладки и отправляет роутеру запрос на завершение сеанса. Если выйти сразу после первой настройки, откроется обычная форма входа.
+Панель 1.0.4 показывает запущенную сборку и предупреждает, пока идёт переключение. Откат меняет версию программы. Учётные записи и текущие настройки сети сохраняются. Для более ранних и изменённых сборок или собственного ключа сначала проверьте совместимость.
 
-В выпуск также вошли проверка сетевых карт перед установкой и исправление вёрстки на телефонах из версии 1.0.2.
-
-Команда выше подходит для чистой Debian 13. Для обновления работающего роутера нужен подписанный пакет `.duck`. Сохраните действующую конфигурацию.
-
-[Установка и первый вход](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.3/docs/user/quick-start-ru.md) · [Руководство со снимками экрана](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.3/DuckOS-guide-RU.html)
+Команда с `get.sh` выше предназначена для чистой Debian 13. [Первый вход](https://github.com/CrazyDuckLab/DuckOS/blob/v1.0.4/docs/user/quick-start-ru.md) · [Руководство со снимками экрана](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.4/DuckOS-guide-RU.html)

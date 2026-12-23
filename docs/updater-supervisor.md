@@ -28,30 +28,25 @@ An unprovable recovery remains blocked.
 
 The supported package path currently requires schema 1 → 1 and no host package
 dependencies. Schema or Debian host mutations are rejected; they do not obtain
-an implicit rollback guarantee. Release archives are uncompressed tar contents
-inside the signed `.duck` envelope and include `bin/duck-agent`, `bin/duck-api`
+an implicit rollback guarantee. The signed `.duck` envelope contains a rootless tar archive, optionally compressed
+as a single gzip stream. Official packages use gzip and include `bin/duck-agent`, `bin/duck-api`
 and `BUILD-INFO.json` with version, 40-character commit and `linux/<arch>` target.
 
 ## Trust and installed baseline
 
-The installer installs the supervisor but does not invent signing trust or
-enable updates against an unsigned artifact. Provision the public signing keys
-as root-owned `/etc/duckos/update-keys`, one Ed25519 public key in hex per line.
-Keep signing private keys off the router.
+Use the [one-time setup](user/updates-and-rollback.md) for official releases.
+The installer provisions health credentials separately from release trust.
+The [enrollment script](../scripts/enable-updates.sh) pins the public Ed25519
+key, verifies the full installed tree and independent supervisor against the
+signed current package, then invokes `--enroll-installed` in a private staging
+directory. Only a verified baseline is promoted. The script refuses to
+overwrite existing trust, state or service overrides.
 
-For an already installed release, provide its exact signed package at
-`/var/lib/duckos-updater/bootstrap.duck` (root-owned, private directory), then run:
-
-```sh
-/usr/libexec/duckos/duck-updater --enroll-installed
-systemctl enable --now duck-updater.service
-```
-
-Enrollment verifies the installed files and actual running build before
-establishing the rollback baseline; it does not extract or replace installed
-files. A mismatched or unverified existing `current` link is refused. An older
-release without the required readiness/build contract must not be silently
-adopted as a verified baseline.
+The independent supervisor on a fresh v1.0.4 installation authenticates the
+active package and compares its target version to the proposed source before
+staging. A software upgrade leaves older independent supervisors in place.
+Follow the published sequence one patch at a time. The standard release ID
+is the exact version tag including the leading `v`.
 
 The private `/var/lib/duckos-updater/workflow.json` journal is single-writer and
 fsync/rename durable. Do not manually replace or delete it to clear an error.

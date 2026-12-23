@@ -1,8 +1,9 @@
-# DuckOS v1.0.3
+# DuckOS v1.0.4
 
 [DuckOS на русском](../README.ru.md) · [Как проверить сеть](user/network-ru.md) · [English overview](../README.md)
 
 - [Installation](install.md) and [release notes](release-notes.md)
+- [Signed updates and rollback](user/updates-and-rollback.md) · [Обновление и откат](user/updates-and-rollback-ru.md)
 - [User guide](user/README.md) · [Руководство на русском](user/quick-start-ru.md)
 - [Interface gallery](assets/screenshots/README.md)
 - [CLI and API](cli-api.md) · [Troubleshooting](user/troubleshooting.md) · [Recovery](user/recovery.md)

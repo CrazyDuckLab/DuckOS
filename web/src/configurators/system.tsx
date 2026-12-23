@@ -4,16 +4,19 @@
  * Live:
  *  - P001 System Overview (summary, in Easy/Easy)
  *  - P002 Candidate (in Easy via store + Global Safe Apply dock)
+ *  - P069 Signed updates and rollback
  *  - P081 About / Build
  *
  * Stubs for the rest: history, dependencies, templates, users,
- * backup, updates, license, hardware, power, sites (covered in
+ * backup, license, hardware, power, sites (covered in
  * services), provisioning, migrations, time, api, help, privacy,
  * webhooks.
  */
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { APIClient, type FetchResult } from "../api/client";
 import { type Messages } from "../i18n/messages";
+import { useLocale } from "../i18n/useLocale";
+import { updateMessages, type UpdateMessage } from "../i18n/updates";
 import { type PageMeta } from "../pages/registry";
 import { PageFrame } from "../components/PageFrame";
 import { StatePanel } from "../components/forms/States";
@@ -406,14 +409,8 @@ export function BackupPage({
   );
 }
 
-/* OTA updates (P069): the real upgrade chain — status snapshot,
- * signed-package staging, health-verified activation, rollback.
- * Every action talks to the existing /api/v1/upgrade* endpoints and
- * relays the agent's own refusal reason (invalid signature,
- * downgrade guard, missing candidate) verbatim. The activation
- * health provider is deliberately fail-closed on the agent side, so
- * a refused activation is an honest, expected outcome this page
- * reports without inventing success. */
+/* The independent updater acknowledges work before it restarts the API.
+ * Keep that acknowledgement visible even if the next status read fails. */
 export function OtaUpdatesPage({
   page,
   bundle,
@@ -423,31 +420,64 @@ export function OtaUpdatesPage({
   bundle: Messages;
   client: APIClient;
 }) {
+  const copy = updateMessages[useLocale()];
+  const fileInput = useRef<HTMLInputElement>(null);
   const [result, setResult] = useState<FetchResult<unknown> | null>(null);
+  const [build, setBuild] = useState<{
+    version: string;
+    commit: string;
+  } | null>(null);
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState<{
-    tone: "ok" | "warn" | "bad";
-    text: string;
+    tone: "good" | "warn" | "bad";
+    message: UpdateMessage;
+    detail?: string;
+    target?: string;
   } | null>(null);
   const [confirmAction, setConfirmAction] = useState<
     "activate" | "rollback" | null
   >(null);
   const [rollbackReason, setRollbackReason] = useState("");
   const [release, setRelease] = useState({ id: "", version: "", arch: "" });
-  const [fileBusy, setFileBusy] = useState(false);
 
   const load = useCallback(
-    (ctl: AbortController) =>
-      client
-        .fetchUpgrade({ signal: ctl.signal, fallbackToMissing: true })
-        .then(setResult),
+    async (ctl: AbortController) => {
+      const options = { signal: ctl.signal, fallbackToMissing: true };
+      const [upgrade, ready] = await Promise.all([
+        client.fetchUpgrade(options),
+        client.fetchReady(options),
+      ]);
+      if (ctl.signal.aborted) return;
+      setResult(upgrade);
+      const live =
+        ready.ok && ready.data?.status === "ready" ? ready.data : null;
+      setBuild(
+        live &&
+          typeof live.buildVersion === "string" &&
+          typeof live.buildCommit === "string" &&
+          live.buildVersion &&
+          live.buildCommit
+          ? { version: live.buildVersion, commit: live.buildCommit }
+          : null,
+      );
+    },
     [client],
   );
   useEffect(() => {
     const ctl = new AbortController();
-    load(ctl);
+    void load(ctl);
     return () => ctl.abort();
   }, [load]);
+
+  async function refresh() {
+    setConfirmAction(null);
+    setBusy("refresh");
+    try {
+      await load(new AbortController());
+    } finally {
+      setBusy("");
+    }
+  }
 
   if (!result)
     return (
@@ -455,37 +485,134 @@ export function OtaUpdatesPage({
         <StatePanel state="loading" />
       </PageFrame>
     );
-  if (!result.ok)
-    return (
-      <PageFrame page={page} bundle={bundle}>
-        <StatePanel
-          state={result.reason === "missing" ? "missing-contract" : "error"}
-          body={result.message}
-        />
-      </PageFrame>
-    );
 
-  const status = (result.data ?? {}) as {
+  const status = (result.ok ? (result.data ?? {}) : {}) as {
     currentRelease?: string;
     currentVersion?: string;
     candidateRelease?: string;
-    candidateVersion?: string;
     previousRelease?: string;
-    previousVersion?: string;
     healthcheck?: string;
     healthy?: boolean;
     notes?: string[];
   };
+  // Older supervisors omit currentVersion. Official packages use the
+  // release tag as their ID, so a stale /ready still has to fail closed.
+  const selectedVersion =
+    status.currentVersion ||
+    (/^v\d+\.\d+\.\d+$/.test(status.currentRelease ?? "")
+      ? status.currentRelease
+      : undefined);
+  const matchesLiveBuild =
+    !!build && (!selectedVersion || build.version === selectedVersion);
+  const waiting =
+    !!note?.target &&
+    (status.currentRelease !== note.target ||
+      status.healthy !== true ||
+      !matchesLiveBuild);
+  const disabled = busy !== "" || waiting;
 
-  const stagePackage = async (file: File) => {
-    if (!release.id.trim() || !release.version.trim() || !release.arch.trim()) {
+  const verified =
+    !waiting &&
+    !!status.currentRelease &&
+    status.healthy === true &&
+    matchesLiveBuild;
+  const tools = (
+    <button
+      type="button"
+      className="button"
+      onClick={() => void refresh()}
+      disabled={!!busy}
+    >
+      {copy.refresh}
+    </button>
+  );
+  const notice = note && (!note.target || waiting) && (
+    <div className="v1-banner ota-notice" data-state={note.tone} role="status">
+      {copy[note.message]}
+      {note.detail && ": " + note.detail}
+      {note.target && <p>{copy.wait}</p>}
+    </div>
+  );
+
+  if (!result.ok)
+    return (
+      <PageFrame page={page} bundle={bundle} headerTools={tools}>
+        {notice}
+        <StatePanel
+          state={result.reason === "missing" ? "missing-contract" : "error"}
+          body={result.reason === "unauthorized" ? copy.signIn : result.message}
+        />
+      </PageFrame>
+    );
+
+  // A 2xx alone is not evidence that the requested transition finished.
+  function report(
+    res: FetchResult<unknown>,
+    expected: "activated" | "rolled-back" | "staged",
+    target?: string,
+  ) {
+    if (!res.ok) {
+      if (res.reason === "network") {
+        setNote({ tone: "warn", message: "unknown" });
+        return;
+      }
       setNote({
         tone: "bad",
-        text: "Staging requires release id, version and architecture.",
+        message:
+          expected === "activated"
+            ? "activationRefused"
+            : expected === "rolled-back"
+              ? "rollbackRefused"
+              : "stageRefused",
+        detail: res.message,
       });
       return;
     }
-    setFileBusy(true);
+    const result = (res.data as { result?: unknown } | null)?.result;
+    if (result === expected) {
+      setNote({
+        tone: "good",
+        message: expected === "rolled-back" ? "rolledBack" : expected,
+      });
+    } else if (result === "accepted" && target) {
+      setNote({
+        tone: "warn",
+        message:
+          expected === "activated" ? "activationAccepted" : "rollbackAccepted",
+        target,
+      });
+    } else {
+      setNote({ tone: "warn", message: "unknown" });
+    }
+  }
+
+  async function stagePackage(file: File) {
+    const metadata = {
+      operator: "dashboard",
+      channel: "stable",
+      releaseId: release.id.trim(),
+      releaseVersion: release.version.trim(),
+      releaseArch: release.arch.trim(),
+      payloadBase64: "",
+    };
+    if (
+      !metadata.releaseId ||
+      !metadata.releaseVersion ||
+      !metadata.releaseArch
+    ) {
+      setNote({ tone: "bad", message: "incomplete" });
+      return;
+    }
+    // The 64 MiB request cap includes JSON framing and base64 expansion.
+    const size =
+      new TextEncoder().encode(JSON.stringify(metadata)).length +
+      4 * Math.ceil(file.size / 3);
+    if (!/\.duck$/i.test(file.name) || !file.size || size > 64 * 1024 * 1024) {
+      setNote({ tone: "bad", message: "invalidFile" });
+      return;
+    }
+    setConfirmAction(null);
+    setBusy("stage");
     setNote(null);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
@@ -494,247 +621,228 @@ export function OtaUpdatesPage({
       for (let i = 0; i < bytes.length; i += chunk) {
         binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
       }
-      setBusy("stage");
-      const res = await client.upgradeStage({
-        operator: "dashboard",
-        channel: "stable",
-        releaseId: release.id.trim(),
-        releaseVersion: release.version.trim(),
-        releaseArch: release.arch.trim(),
-        payloadBase64: btoa(binary),
-      });
-      if (res.ok) {
-        setNote({
-          tone: "ok",
-          text: "Package staged. The orchestrator verified the signature before any disk write.",
-        });
-      } else {
-        setNote({ tone: "bad", text: `Stage refused: ${res.message}` });
-      }
-    } finally {
-      setFileBusy(false);
+      metadata.payloadBase64 = btoa(binary);
+    } catch {
       setBusy("");
-      await load(new AbortController());
+      setNote({ tone: "bad", message: "readFailed" });
+      return;
     }
-  };
+    report(await client.upgradeStage(metadata), "staged");
+    await refresh();
+  }
 
-  const runActivate = async () => {
-    setBusy("activate");
+  async function runTransition(action: "activate" | "rollback") {
+    setBusy(action);
     setNote(null);
     setConfirmAction(null);
-    try {
-      const res = await client.upgradeActivate({});
-      if (res.ok) {
-        setNote({
-          tone: "ok",
-          text: "Candidate activated and health-verified.",
-        });
-      } else {
-        setNote({ tone: "bad", text: `Activation refused: ${res.message}` });
-      }
-    } finally {
-      setBusy("");
-      await load(new AbortController());
+    if (action === "activate") {
+      report(
+        await client.upgradeActivate({}),
+        "activated",
+        status.candidateRelease,
+      );
+    } else {
+      report(
+        await client.upgradeRollback({ reason: rollbackReason.trim() }),
+        "rolled-back",
+        status.previousRelease,
+      );
     }
-  };
-
-  const runRollback = async () => {
-    setBusy("rollback");
-    setNote(null);
-    setConfirmAction(null);
-    try {
-      const res = await client.upgradeRollback({
-        reason: rollbackReason.trim(),
-      });
-      if (res.ok) {
-        setNote({
-          tone: "ok",
-          text: "Previous release promoted back to active.",
-        });
-      } else {
-        setNote({ tone: "bad", text: `Rollback refused: ${res.message}` });
-      }
-    } finally {
-      setBusy("");
-      await load(new AbortController());
-    }
-  };
+    await refresh();
+  }
 
   return (
-    <PageFrame page={page} bundle={bundle}>
-      {note && (
-        <div
-          className="v1-banner"
-          data-state={note.tone === "ok" ? "good" : note.tone}
-          role="status"
-        >
-          {note.text}
-        </div>
-      )}
-      <RuntimeEvidencePanel
-        title="Upgrade status"
-        rows={[
-          { key: "current", value: status.currentRelease ?? "—", mono: true },
-          {
-            key: "candidate",
-            value: status.candidateRelease ?? "—",
-            mono: true,
-          },
-          { key: "previous", value: status.previousRelease ?? "—", mono: true },
-          { key: "last check", value: status.healthcheck ?? "—" },
-          {
-            key: "healthy",
-            value: (
-              <span
-                className="v1-pill"
-                data-state={status.healthy ? "good" : "warn"}
+    <PageFrame page={page} bundle={bundle} headerTools={tools}>
+      <div className="ota-updates">
+        {notice}
+        <RuntimeEvidencePanel
+          title={copy.status}
+          rows={[
+            {
+              key: copy.current,
+              value: status.currentRelease || "—",
+              mono: true,
+            },
+            { key: copy.version, value: build?.version || "—", mono: true },
+            { key: copy.commit, value: build?.commit || "—", mono: true },
+            {
+              key: copy.candidate,
+              value: status.candidateRelease || "—",
+              mono: true,
+            },
+            {
+              key: copy.previous,
+              value: status.previousRelease || "—",
+              mono: true,
+            },
+            { key: copy.lastCheck, value: status.healthcheck || "—" },
+            {
+              key: copy.health,
+              value: (
+                <span
+                  className="v1-pill"
+                  data-state={verified ? "good" : "warn"}
+                >
+                  {verified ? copy.healthy : copy.unverified}
+                </span>
+              ),
+            },
+          ]}
+        />
+        {status.notes?.some(Boolean) && (
+          <ul className="v1-subtle v1-fs-xs">
+            {status.notes.filter(Boolean).map((n, i) => (
+              <li key={i}>{n}</li>
+            ))}
+          </ul>
+        )}
+        {status.candidateRelease ? (
+          <div className="v1-banner" data-state="warn" role="alert">
+            <strong>
+              {copy.candidate} {status.candidateRelease}
+            </strong>{" "}
+            {!waiting && copy.stagedHint}
+            <div className="v4-row" style={{ marginTop: 8 }}>
+              <button
+                type="button"
+                className="button button-primary"
+                data-testid="ota-activate"
+                disabled={disabled}
+                onClick={() =>
+                  confirmAction === "activate"
+                    ? void runTransition("activate")
+                    : setConfirmAction("activate")
+                }
               >
-                {status.healthy ? "health-passed" : "not verified"}
-              </span>
-            ),
-          },
-        ]}
-      />
-      {(status.notes ?? []).length > 0 && (
-        <ul className="v1-subtle v1-fs-xs">
-          {(status.notes ?? []).map((n, i) => (
-            <li key={i}>{n}</li>
-          ))}
-        </ul>
-      )}
+                {busy === "activate"
+                  ? copy.activating
+                  : confirmAction === "activate"
+                    ? copy.confirmActivation
+                    : copy.activate}
+              </button>
+              {confirmAction === "activate" && (
+                <button
+                  type="button"
+                  className="button"
+                  disabled={disabled}
+                  onClick={() => setConfirmAction(null)}
+                >
+                  {copy.cancel}
+                </button>
+              )}
+            </div>
+          </div>
+        ) : null}
 
-      {status.candidateRelease ? (
-        <div className="v1-banner" data-state="warn" role="alert">
-          <strong>Candidate {status.candidateRelease}</strong> is staged.
-          Activation runs the bounded health checks; on failure the orchestrator
-          keeps the current release active.
-          <div className="v4-row" style={{ marginTop: 8 }}>
-            <button
-              type="button"
-              className="button button-primary"
-              data-testid="ota-activate"
-              disabled={busy !== ""}
-              onClick={() =>
-                confirmAction === "activate"
-                  ? void runActivate()
-                  : setConfirmAction("activate")
-              }
-            >
-              {busy === "activate"
-                ? "Activating…"
-                : confirmAction === "activate"
-                  ? "Confirm activation"
-                  : "Activate candidate"}
-            </button>
-            {confirmAction === "activate" && (
+        {status.previousRelease ? (
+          <div className="v1-banner" data-state="warn">
+            <strong>
+              {copy.previous} {status.previousRelease}
+            </strong>{" "}
+            {!waiting && copy.rollbackHint}
+            <div className="v4-row" style={{ marginTop: 8 }}>
+              <input
+                className="v1-input"
+                style={{ maxWidth: 320 }}
+                placeholder={copy.optional}
+                aria-label={copy.reason}
+                value={rollbackReason}
+                onChange={(e) => setRollbackReason(e.target.value)}
+              />
               <button
                 type="button"
                 className="button"
-                disabled={busy !== ""}
-                onClick={() => setConfirmAction(null)}
+                data-testid="ota-rollback"
+                disabled={disabled}
+                onClick={() =>
+                  confirmAction === "rollback"
+                    ? void runTransition("rollback")
+                    : setConfirmAction("rollback")
+                }
               >
-                Cancel
+                {busy === "rollback"
+                  ? copy.rollingBack
+                  : confirmAction === "rollback"
+                    ? copy.confirmRollback
+                    : copy.rollback}
               </button>
-            )}
+              {confirmAction === "rollback" && (
+                <button
+                  type="button"
+                  className="button"
+                  disabled={disabled}
+                  onClick={() => setConfirmAction(null)}
+                >
+                  {copy.cancel}
+                </button>
+              )}
+            </div>
           </div>
-        </div>
-      ) : null}
+        ) : null}
 
-      {status.previousRelease ? (
-        <div className="v1-banner" data-state="warn" role="status">
-          <strong>Previous release {status.previousRelease}</strong> is retained
-          for rollback. Rollback promotes it back to active.
-          <div className="v4-row" style={{ marginTop: 8 }}>
-            <input
-              className="v1-input"
-              style={{ maxWidth: 320 }}
-              placeholder="Reason (optional)"
-              aria-label="Rollback reason"
-              value={rollbackReason}
-              onChange={(e) => setRollbackReason(e.target.value)}
-            />
-            <button
-              type="button"
-              className="button"
-              data-testid="ota-rollback"
-              disabled={busy !== ""}
-              onClick={() =>
-                confirmAction === "rollback"
-                  ? void runRollback()
-                  : setConfirmAction("rollback")
-              }
-            >
-              {busy === "rollback"
-                ? "Rolling back…"
-                : confirmAction === "rollback"
-                  ? "Confirm rollback"
-                  : "Roll back"}
-            </button>
-            {confirmAction === "rollback" && (
-              <button
-                type="button"
-                className="button"
-                disabled={busy !== ""}
-                onClick={() => setConfirmAction(null)}
-              >
-                Cancel
-              </button>
-            )}
-          </div>
-        </div>
-      ) : null}
-
-      <h3 style={{ margin: "18px 0 8px" }}>Stage a signed package</h3>
-      <div className="v4-row" style={{ marginBottom: 8 }}>
-        <input
-          className="v1-input v1-mono"
-          style={{ maxWidth: 220 }}
-          placeholder="Release id"
-          aria-label="Release id"
-          value={release.id}
-          onChange={(e) => setRelease({ ...release, id: e.target.value })}
-        />
-        <input
-          className="v1-input"
-          style={{ maxWidth: 160 }}
-          placeholder="Version"
-          aria-label="Release version"
-          value={release.version}
-          onChange={(e) => setRelease({ ...release, version: e.target.value })}
-        />
-        <input
-          className="v1-input"
-          style={{ maxWidth: 240 }}
-          placeholder="Architecture (amd64 / arm64 / arm)"
-          aria-label="Release architecture"
-          value={release.arch}
-          onChange={(e) => setRelease({ ...release, arch: e.target.value })}
-        />
-      </div>
-      <div className="v4-row">
-        <label
-          className="button"
-          style={{ cursor: fileBusy ? "wait" : "pointer" }}
-        >
-          {fileBusy ? "Staging…" : "Choose .duck package…"}
+        <h3>{copy.stage}</h3>
+        <p className="v1-subtle v1-fs-sm">
+          {copy.guide}{" "}
+          <a
+            href="https://github.com/CrazyDuckLab/DuckOS/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub Releases
+          </a>
+        </p>
+        <p className="v1-subtle v1-fs-sm">{copy.metadata}</p>
+        <div className="v4-row" style={{ marginBottom: 8 }}>
           <input
+            className="v1-input v1-mono"
+            style={{ maxWidth: 240 }}
+            placeholder={copy.id}
+            aria-label={copy.id}
+            value={release.id}
+            onChange={(e) => setRelease({ ...release, id: e.target.value })}
+          />
+          <input
+            className="v1-input"
+            style={{ maxWidth: 180 }}
+            placeholder={copy.releaseVersion}
+            aria-label={copy.releaseVersion}
+            value={release.version}
+            onChange={(e) =>
+              setRelease({ ...release, version: e.target.value })
+            }
+          />
+          <input
+            className="v1-input"
+            style={{ maxWidth: 240 }}
+            placeholder="amd64 / arm64 / arm"
+            aria-label={copy.architecture}
+            value={release.arch}
+            onChange={(e) => setRelease({ ...release, arch: e.target.value })}
+          />
+        </div>
+        <div className="v4-row">
+          <button
+            type="button"
+            className="button"
+            disabled={disabled}
+            onClick={() => fileInput.current?.click()}
+          >
+            {busy === "stage" ? copy.staging : copy.choose}
+          </button>
+          <input
+            ref={fileInput}
             type="file"
             accept=".duck,application/octet-stream"
             style={{ display: "none" }}
-            disabled={fileBusy || busy !== ""}
+            disabled={disabled}
             onChange={(e) => {
               const f = e.target.files?.[0];
               if (f) void stagePackage(f);
               e.target.value = "";
             }}
           />
-        </label>
+        </div>
       </div>
-      <p className="v1-subtle v1-fs-xs">
-        Staging verifies the Ed25519 signature against the agent key ring before
-        any disk write; a refused package never persists. Activation and
-        rollback require an explicit confirm click.
-      </p>
     </PageFrame>
   );
 }

@@ -1,4 +1,4 @@
-# Install DuckOS 1.0.3 on Debian 13
+# Install DuckOS 1.0.4 on Debian 13
 
 [Установка на русском](user/quick-start-ru.md) · [First login](user/getting-started.md) · [Existing installation](user/updates-and-rollback.md)
 
@@ -18,7 +18,7 @@ Check the hostname and type `yes`. The script selects the package, checks its SH
 
 When the installer finishes successfully, [open the dashboard](#dashboard-and-enrollment). You still need to assign the LAN and WAN ports. For an existing installation, see [updates and rollback](user/updates-and-rollback.md).
 
-For this exact version, use the [1.0.3 installer](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.3/get.sh) from the release. The archive checksums are added after the source tag is built. The bootstrap script in the source snapshot still points to the preceding release.
+For this exact version, use the [1.0.4 installer](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.4/get.sh) from the release. The archive checksums are added after the source tag is built. The bootstrap script in the source snapshot still points to the preceding release.
 
 ### Other ways to run get.sh
 
@@ -52,8 +52,8 @@ Run the following commands in a new directory. Change `amd64` to `arm64` or `arm
 
 ```bash
 ARCH=amd64
-ARCHIVE="duckos-v1.0.3-linux-${ARCH}.tar.gz"
-BASE=https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.3
+ARCHIVE="duckos-v1.0.4-linux-${ARCH}.tar.gz"
+BASE=https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.4
 curl --fail --location --output "$ARCHIVE" "$BASE/$ARCHIVE"
 curl --fail --location --output SHA256SUMS "$BASE/SHA256SUMS"
 grep -F "  $ARCHIVE" SHA256SUMS | sha256sum --check -
@@ -75,12 +75,12 @@ Use a separate administrator account. DuckOS reserves `duckos`, `duckos-agent` a
 ```bash
 mkdir duckos-v1-download
 tar -xzf "$ARCHIVE" -C duckos-v1-download
-bash duckos-v1-download/duckos-v1.0.3/install.sh \
-  --artifact "$(pwd -P)/duckos-v1-download/duckos-v1.0.3" --verify-artifact
+bash duckos-v1-download/duckos-v1.0.4/install.sh \
+  --artifact "$(pwd -P)/duckos-v1-download/duckos-v1.0.4" --verify-artifact
 sudo mkdir -m 0700 /root/duckos-install
-sudo cp -R duckos-v1-download/duckos-v1.0.3 /root/duckos-install/
-sudo chown -hR root:root /root/duckos-install/duckos-v1.0.3
-sudo chmod -R go-w /root/duckos-install/duckos-v1.0.3
+sudo cp -R duckos-v1-download/duckos-v1.0.4 /root/duckos-install/
+sudo chown -hR root:root /root/duckos-install/duckos-v1.0.4
+sudo chmod -R go-w /root/duckos-install/duckos-v1.0.4
 ```
 
 Run the install step from the root-owned copy. The installer refuses a path if a non-root user owns it or can write to it.
@@ -88,10 +88,10 @@ Run the install step from the root-owned copy. The installer refuses a path if a
 ## Preflight and install
 
 ```bash
-sudo bash /root/duckos-install/duckos-v1.0.3/install.sh \
-  --artifact /root/duckos-install/duckos-v1.0.3 --check
-sudo bash /root/duckos-install/duckos-v1.0.3/install.sh \
-  --artifact /root/duckos-install/duckos-v1.0.3
+sudo bash /root/duckos-install/duckos-v1.0.4/install.sh \
+  --artifact /root/duckos-install/duckos-v1.0.4 --check
+sudo bash /root/duckos-install/duckos-v1.0.4/install.sh \
+  --artifact /root/duckos-install/duckos-v1.0.4
 sudo systemctl status duck-agent duck-api duck-frr-launcher duck-wg-launcher duck-nft-launcher duck-route-launcher duck-tc-launcher duck-link-launcher --no-pager
 curl --fail http://127.0.0.1:8080/api/v1/health
 cat /opt/duckos/current/VERSION
@@ -101,7 +101,7 @@ The installer checks `/api/v1/ready` and `/api/v1/overview` with authentication.
 Use an enrolled session for API checks after Owner enrollment. Do not expose
 credentials in command arguments or logs.
 
-Check `/opt/duckos/current/BUILD-INFO.json` for the commit, architecture, `v1.0.3` and `dirty=false`.
+Check `/opt/duckos/current/BUILD-INFO.json` for the commit, architecture, `v1.0.4` and `dirty=false`.
 `/run/duckos-agent` must be `root:duckos 0750`. The Agent runs as UID 0 with zero effective
 Linux capabilities. The nft and WireGuard launchers are limited to `CAP_NET_ADMIN`.
 Native `frr.service` and `wg-quick@.service` are masked to avoid competing owners.
@@ -136,13 +136,13 @@ sudo journalctl -u duck-agent -u duck-api -u duck-frr-launcher -u duck-wg-launch
 Do not delete installation paths or identities to make preflight pass.
 An interrupted install requires an explicit recovery decision.
 See [troubleshooting](troubleshooting.md) and [recovery](user/recovery.md).
-Signed updates use a separate `.duck` package.
+For an existing installation, use the [signed `.duck` packages](user/updates-and-rollback.md). The first time you enable updates, you need a package matching the version and architecture already on the machine.
 
 ## Build from source
 
 Use a clean checkout of the intended commit, then `make bootstrap`, `make deps`, `make check` and
 `make build-all`. For an official release, create a local tag on the frozen clean source commit
-and set `DUCKOS_RELEASE_VERSION=v1.0.3` before invoking the builder.
+and set `DUCKOS_RELEASE_VERSION=v1.0.4` before invoking the builder.
 Do not move an existing tag. Without that variable, builds use an internal
 development identifier. The official builder produces `dist/duckos-linux-amd64`,
 `dist/duckos-linux-arm64` and `dist/duckos-linux-armv7`. Verify each with its

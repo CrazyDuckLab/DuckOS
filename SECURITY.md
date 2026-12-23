@@ -71,13 +71,14 @@ override.
 
 ### Update trust model
 
-- `.duck` update payloads are signed with an ed25519 keypair.
-  Public keys are installed at `/etc/duckos/update-keys`. The
-  updater refuses a payload whose signature does not verify.
-- The update supervisor keeps exactly one **Active** and one
-  **Previous** release on disk. The supervisor rolls back
-  automatically if the new Active does not reach steady state within
-  the configured window.
+- Follow [updates and rollback](docs/user/updates-and-rollback.md) to verify
+  `enable-updates.sh` before using it. The script sets up trust once using
+  the signed `.duck` for the installed version and architecture. The updater
+  verifies Ed25519 signatures against `/etc/duckos/update-keys`.
+- A fresh installation can have just one release. During activation the
+  supervisor keeps the verified running release available for recovery.
+  If startup checks fail it attempts to restore that release. Confirm the
+  result by checking the running version and commit.
 - See [`docs/update-system.md`](docs/update-system.md) and
   [`docs/updater-supervisor.md`](docs/updater-supervisor.md).
 

@@ -1,6 +1,6 @@
 # DuckOS update system
 
-The DuckOS 1.0.3 `.tar.gz` archives are for fresh installations. If DuckOS is
+The DuckOS 1.0.4 `.tar.gz` archives are for fresh installations. If DuckOS is
 already running, keep its configuration and follow [updates and rollback](user/updates-and-rollback.md).
 An in-place update requires a signed `.duck` package and trusted keys.
 
@@ -20,10 +20,10 @@ The independent root-only `duck-updater` supervisor implements signed local
 staging, authenticated runtime health, Active/Previous selection and rollback.
 This implementation is narrower than the full target specification below:
 only schema 1 → 1 and packages without host dependency changes are supported.
-There is no public update signing service, production signing key, automatic
-Internet update channel or general state/schema migration qualification.
-Public GitHub `.tar.gz` assets are fresh-install payloads, **not signed `.duck`
-updates**. Their SHA256SUMS do not replace Ed25519 package authentication.
+DuckOS publishes signed packages on GitHub Releases. An administrator
+[enrolls the installed release](user/updates-and-rollback.md) and manually uploads
+the next package. There is no automatic update channel. SHA256SUMS covers
+download integrity. The updater authenticates the package with Ed25519.
 
 The format-1 envelope is a 20-byte header (`DUCK1ARC`, big-endian version and
 signed-body length), followed by the 64-byte Ed25519 signature, manifest JSON
@@ -51,18 +51,9 @@ explicit activation; never treat an upload error as activation or blindly retry
 an uncertain operation. API sessions are process-local: reauthenticate with the
 existing Owner account after service restart, upgrade or rollback.
 
-First enrollment of an installed beta.3 release requires an operator-controlled
-trust bootstrap: verify the beta.4 archive independently, provision its
-independent supervisor at `/usr/libexec/duckos/duck-updater`, provision the
-operator's trusted public key and health keys, and supply a correctly signed
-full baseline package byte-identical to the installed release. Older supervisors
-do not understand compressed tar payloads. `--enroll-installed` verifies the
-baseline against the current selection and authenticated live processes before
-recording Active; it does not replace installed payload files. Do not generate
-an arbitrary key and present it as an official DuckOS release key. Laboratory
-fixtures use disposable test trust only, never shipped or accepted as public
-release signing authority. Do not enable the updater without valid operator
-trust and a verified rollback baseline.
+The stable enrollment procedure requires the independent supervisor and
+an exact signed package for the installed release. Older beta supervisors may
+lack support for compressed packages. Keep test keys out of release trust.
 
 ## Scope
 
@@ -158,8 +149,8 @@ outputs, timeouts, audit record, architecture support, idempotency, and rollback
 semantics require a separate security decision.
 
 The foundation serialization, compression and Ed25519 verification are described
-above. Public signing authority, production key rotation and distribution of
-operator trust remain deployment decisions.
+above. The [release tool](../tools/duck-pack/README.md) runs offline.
+Trust changes and key rotation require explicit administrator action.
 
 ## Durable state machine
 

@@ -1,6 +1,6 @@
 # DuckOS
 
-> DuckOS runs on Debian 13 and manages a router through a local web panel, API and CLI. The current release is v1.0.3. The repository uses GPL-3.0-only.
+> DuckOS runs on Debian 13 and manages a router through a local web panel, API and CLI. The current release is v1.0.4. The repository uses GPL-3.0-only.
 
 ## Getting started
 
@@ -16,7 +16,7 @@
 - [Safe Apply](docs/user/safe-apply.md) covers confirmation and rollback.
 - [Troubleshooting](docs/user/troubleshooting.md) starts with common symptoms.
 - [Recovery](docs/user/recovery.md) explains options for an existing installation.
-- [Updates](docs/user/updates-and-rollback.md) distinguishes signed updates from fresh installations.
+- [Updates and rollback](docs/user/updates-and-rollback.md) · [Обновление и откат](docs/user/updates-and-rollback-ru.md). Enable trust once with `enable-updates.sh` and the signed `.duck` for the installed version and architecture. Follow v1.0.2 → v1.0.3 → v1.0.4 from the current release. Check the running version and commit after each restart.
 - [API and CLI](docs/cli-api.md) lists access requirements.
 - [Architecture](docs/architecture.md) describes the components.
 - [Security](SECURITY.md) explains how to report a problem privately.

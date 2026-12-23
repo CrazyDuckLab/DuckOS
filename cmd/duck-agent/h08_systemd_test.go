@@ -161,7 +161,7 @@ func TestH08PublicSystemdSupervisor(t *testing.T) {
 		}
 		return out
 	}
-	stage := func(version string, unhealthy bool) {
+	stage := func(source, version string, unhealthy bool) {
 		t.Helper()
 		binaryPath := filepath.Join(dir, "native-"+version)
 		// Keep the signed fixture compact, as production release builds do;
@@ -196,7 +196,7 @@ func TestH08PublicSystemdSupervisor(t *testing.T) {
 			t.Fatal(err)
 		}
 		digest := sha256.Sum256(payload.Bytes())
-		manifest, _ := json.Marshal(upgrade.Manifest{Format: upgrade.FormatVer, Architecture: runtime.GOARCH, SourceVersion: version, TargetVersion: version, InputSchema: 1, OutputSchema: 1, PayloadAlgorithm: "sha256", PayloadDigest: hex.EncodeToString(digest[:]), PayloadBytes: int64(payload.Len())})
+		manifest, _ := json.Marshal(upgrade.Manifest{Format: upgrade.FormatVer, Architecture: runtime.GOARCH, SourceVersion: source, TargetVersion: version, InputSchema: 1, OutputSchema: 1, PayloadAlgorithm: "sha256", PayloadDigest: hex.EncodeToString(digest[:]), PayloadBytes: int64(payload.Len())})
 		signed := append(ed25519.Sign(priv, manifest), manifest...)
 		raw := append((upgrade.Header{Magic: upgrade.Magic, Format: upgrade.FormatVer, BodyBytes: int64(len(signed))}).Marshal(), signed...)
 		raw = append(raw, payload.Bytes()...)
@@ -219,16 +219,16 @@ func TestH08PublicSystemdSupervisor(t *testing.T) {
 			time.Sleep(25 * time.Millisecond)
 		}
 	}
-	stage("vfirstbad", true)
+	stage("vfirstbad", "vfirstbad", true)
 	call("activate", map[string]any{})
 	wait("activation-failed", "")
-	stage("v1", false)
+	stage("v1", "v1", false)
 	call("activate", map[string]any{})
 	wait("health-passed", "v1")
-	stage("vbad", true)
+	stage("v1", "vbad", true)
 	call("activate", map[string]any{})
 	wait("activation-failed", "v1")
-	stage("v2", false)
+	stage("v1", "v2", false)
 	call("activate", map[string]any{})
 	wait("health-passed", "v2")
 	call("rollback", map[string]any{"reason": "regression"})

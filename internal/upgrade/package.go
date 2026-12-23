@@ -1,17 +1,12 @@
-// Package upgrade owns the .duck package envelope, the Active/Previous
-// release selection, the bounded verification of incoming packages
-// and the durable transaction journal. The state machine is the
-// minimal subset that lets the foundation lay down the file format,
-// the signature gate and the storage layout; the full happy-path
-// commit/rollback flow is a follow-up that builds on the same
-// primitives.
+// Package upgrade verifies signed .duck packages and manages the durable
+// selection of the active, previous and candidate releases.
 //
-// The package envelope is a deterministic structure:
+// Format 1 uses the following wire order:
 //
-//	<header>  : 8-byte magic + 4-byte version + 8-byte body length
-//	<manifest> : canonical JSON, body length bytes
-//	<sig>     : 64-byte detached Ed25519 signature of the manifest
-//	<payload> : body length bytes of the architecture-specific tar
+//	<header>   : 8-byte magic + 4-byte version + 8-byte signed-body length
+//	<sig>      : 64-byte Ed25519 signature of the manifest
+//	<manifest> : JSON, the remaining signed-body bytes
+//	<payload>  : tar or gzip-compressed tar, manifest.PayloadBytes bytes
 //
 // The manifest carries source/target versions, schema versions, the
 // required architecture, declared dependencies, checksums of every

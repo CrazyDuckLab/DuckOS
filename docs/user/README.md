@@ -1,6 +1,8 @@
-# DuckOS 1.0.3 user guide
+# DuckOS 1.0.4 user guide
 
-[Первый вход](quick-start-ru.md) · [Проверка сети](network-ru.md) · [Screenshots](../assets/screenshots/README.md)
+[Первый вход](quick-start-ru.md) · [Проверка сети](network-ru.md) · [Обновление и откат](updates-and-rollback-ru.md) · [Screenshots](../assets/screenshots/README.md)
+
+Already running DuckOS? Check `/opt/duckos/current/VERSION` and follow [updates and rollback](updates-and-rollback.md). The installation steps below are for a fresh machine.
 
 ## First connection
 

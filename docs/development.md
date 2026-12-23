@@ -85,10 +85,12 @@ BUILD-INFO.json, and a complete SHA256SUMS inventory. Metadata identifies commit
 dirty state, tools and target. Internal versions `1.0.0-dev.<commit>[.dirty]`
 are build identifiers, never public release tags. Build outputs are ignored;
 prior local output is preserved under `dist/.previous-*` for inspection.
-The same clean commit/toolchain produces deterministic payload bytes; archive
-timestamp normalization and signed release provenance remain future work.
+The same clean commit and toolchain produce deterministic payload bytes.
+[Signed updates](user/updates-and-rollback.md) authenticate the `.duck`
+manifest and its payload digest. Archive timestamp normalization and signed
+build provenance remain separate work.
 
-For an official build, set `DUCKOS_RELEASE_VERSION` to an existing release tag such as `v1.0.3`. The builder checks that the tag points to the exact commit in the clean working tree. Leave the variable unset for development builds.
+For an official build, set `DUCKOS_RELEASE_VERSION` to an existing release tag such as `v1.0.4`. The builder checks that the tag points to the exact commit in the clean working tree. Leave the variable unset for development builds.
 
 The API can run on Mac against an absent Agent to verify liveness and failure
 UX; the Linux Agent refuses non-Linux execution. Tests use explicitly synthetic

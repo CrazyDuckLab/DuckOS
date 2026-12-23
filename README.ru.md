@@ -1,19 +1,20 @@
 <p align="center">
-  <img src="docs/assets/presentation/duckos-v1.png" width="100%" alt="DuckOS 1.0.3 для Debian 13">
+  <img src="docs/assets/presentation/duckos-v1.png" width="100%" alt="DuckOS 1.0.4 для Debian 13">
 </p>
 
 <h1 align="center">DuckOS</h1>
 <p align="center"><strong>Маршрутизатор на Debian 13</strong><br>Панель работает на самом роутере. Для управления сетью достаточно браузера, учётная запись в облаке не нужна.</p>
 
 <p align="center">
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.3/duckos-v1.0.3-linux-amd64.tar.gz"><img src="docs/assets/presentation/amd64.svg" width="29%" alt="Скачать AMD64"></a>
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.3/duckos-v1.0.3-linux-arm64.tar.gz"><img src="docs/assets/presentation/arm64.svg" width="29%" alt="Скачать ARM64"></a>
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.3/duckos-v1.0.3-linux-armv7.tar.gz"><img src="docs/assets/presentation/armv7.svg" width="29%" alt="Скачать ARMv7"></a>
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.4/duckos-v1.0.4-linux-amd64.tar.gz"><img src="docs/assets/presentation/amd64.svg" width="29%" alt="Скачать AMD64"></a>
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.4/duckos-v1.0.4-linux-arm64.tar.gz"><img src="docs/assets/presentation/arm64.svg" width="29%" alt="Скачать ARM64"></a>
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.4/duckos-v1.0.4-linux-armv7.tar.gz"><img src="docs/assets/presentation/armv7.svg" width="29%" alt="Скачать ARMv7"></a>
 </p>
 <p align="center">
   <a href="docs/user/quick-start-ru.md"><b>Установка</b></a> &nbsp;·&nbsp;
+  <a href="docs/user/updates-and-rollback-ru.md"><b>Обновление</b></a> &nbsp;·&nbsp;
   <a href="docs/user/network-ru.md">Настройка сети</a> &nbsp;·&nbsp;
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/tag/v1.0.3">Выпуск и контрольные суммы</a> &nbsp;·&nbsp;
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/tag/v1.0.4">Выпуск и контрольные суммы</a> &nbsp;·&nbsp;
   <a href="README.md">English</a>
 </p>
 
@@ -73,7 +74,11 @@ ssh -N -L 8080:127.0.0.1:8080 user@192.0.2.10
 
 ## Обновление действующего роутера
 
-Архивы в начале страницы предназначены для чистой установки. Для обновления нужен подписанный пакет `.duck`, доверенные ключи и настроенная служба обновления. Сразу после первой установки предыдущей версии для отката может ещё не быть. [Условия обновления и отката](docs/user/network-ru.md#обновление-и-восстановление).
+Теперь DuckOS можно обновить до 1.0.4 с помощью подписанных пакетов `.duck` с GitHub. Архивы `.tar.gz` в начале страницы нужны для чистой установки. На работающем роутере сначала посмотрите версию в `/opt/duckos/current/VERSION`.
+
+1. **Один раз настройте проверку подписи.** Откройте [руководство по обновлению и откату](docs/user/updates-and-rollback-ru.md). Проверьте `enable-updates.sh` и запустите его с пакетом для **уже установленной версии и архитектуры**. Так у DuckOS появится проверенная копия для отката.
+2. **Обновляйте по порядку.** Начните со своей версии в цепочке **v1.0.2 → v1.0.3 → v1.0.4**. Войдите в панель через SSH-туннель под учётной записью владельца. В разделе [Обновления](http://127.0.0.1:8080/#/system/updates) загрузите следующий файл `.duck` и подтвердите активацию.
+3. **Проверяйте каждый переход.** В старых версиях панель могла сообщить об успехе сразу после приёма запроса. Дождитесь перезапуска служб, войдите снова и сверьте запущенную версию и коммит. В 1.0.4 оба значения видны в разделе «Обновления».
 
 ## Где проверяли DuckOS
 
@@ -86,4 +91,4 @@ ssh -N -L 8080:127.0.0.1:8080 user@192.0.2.10
 
 Если ваш роутер работает на DuckOS, буду рад звезде на GitHub.
 
-[Что нового в 1.0.3](docs/release-notes.md#на-русском) · [Руководство со снимками экрана](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.3/DuckOS-guide-RU.html) · [Архитектура (EN)](docs/architecture.md) · [Безопасность (EN)](SECURITY.md) · [Лицензия](LICENSE)
+[Что нового в 1.0.4](docs/release-notes.md#на-русском) · [Руководство со снимками экрана](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.4/DuckOS-guide-RU.html) · [Архитектура (EN)](docs/architecture.md) · [Безопасность (EN)](SECURITY.md) · [Лицензия](LICENSE)

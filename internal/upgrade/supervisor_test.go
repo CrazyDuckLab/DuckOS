@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -77,6 +76,11 @@ func (p *processRuntime) Health(ctx context.Context, b BuildIdentity) error {
 
 func nativeCandidate(t *testing.T, priv ed25519.PrivateKey, version string, unhealthy bool) Plan {
 	t.Helper()
+	return nativeUpdate(t, priv, version, version, unhealthy)
+}
+
+func nativeUpdate(t *testing.T, priv ed25519.PrivateKey, source, version string, unhealthy bool) Plan {
+	t.Helper()
 	file := filepath.Join(t.TempDir(), "release")
 	flags := "-X main.version=" + version
 	if unhealthy {
@@ -107,17 +111,11 @@ func nativeCandidate(t *testing.T, priv ed25519.PrivateKey, version string, unhe
 	if err := archive.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return signedArchive(t, priv, version, payload.Bytes())
+	return signedUpdate(t, priv, source, version, payload.Bytes())
 }
 func signedArchive(t *testing.T, priv ed25519.PrivateKey, version string, payload []byte) Plan {
 	t.Helper()
-	digest := sha256.Sum256(payload)
-	m := Manifest{Format: FormatVer, Architecture: runtime.GOARCH, SourceVersion: version, TargetVersion: version, InputSchema: 1, OutputSchema: 1, PayloadAlgorithm: "sha256", PayloadDigest: hex.EncodeToString(digest[:]), PayloadBytes: int64(len(payload))}
-	manifest, _ := json.Marshal(m)
-	body := append(ed25519.Sign(priv, manifest), manifest...)
-	raw := append((Header{Magic: Magic, Format: FormatVer, BodyBytes: int64(len(body))}).Marshal(), body...)
-	raw = append(raw, payload...)
-	return Plan{Channel: ChannelStable, Release: Release{ID: version, Version: version, Arch: runtime.GOARCH, Channel: ChannelStable}, Payload: raw, Operator: "owner"}
+	return signedUpdate(t, priv, version, version, payload)
 }
 
 func TestH08SupervisorNativeExecutionRollbackAndReopen(t *testing.T) {
@@ -165,7 +163,7 @@ func TestH08SupervisorNativeExecutionRollbackAndReopen(t *testing.T) {
 	if s.State().Active != "v1" {
 		t.Fatal("valid native release not active")
 	}
-	bad2 := nativeCandidate(t, priv, "vbad2", true)
+	bad2 := nativeUpdate(t, priv, "v1", "vbad2", true)
 	if err := s.Stage(bad2); err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +306,7 @@ func testH08KilledActivation(t *testing.T, phase string) {
 	if err := s.Activate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Stage(nativeCandidate(t, priv, "v2", false)); err != nil {
+	if err := s.Stage(nativeUpdate(t, priv, "v1", "v2", false)); err != nil {
 		t.Fatal(err)
 	}
 	_ = s.Close()
@@ -393,6 +391,20 @@ func TestH08EnrollSignedInstalledBaseline(t *testing.T) {
 	if st := s.State(); st.Active != "v1" || st.Candidate != "" || st.RecoveryRequired {
 		t.Fatalf("baseline not enrolled: %+v", st)
 	}
+	next := nativeUpdate(t, priv, "v1", "v2", false)
+	pkg, err := Decode(next.Payload, Ed25519Verifier{Public: pub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Stage(signedUpdate(t, priv, "v0", "v2", pkg.Payload)); err == nil {
+		t.Fatal("accepted an update from a different installed version")
+	}
+	if _, err := os.Lstat(filepath.Join(r.root, "releases", "v2")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("refused package left a prepared release")
+	}
+	if err := s.Stage(next); err != nil {
+		t.Fatalf("matching update after enrollment: %v", err)
+	}
 }
 
 type cancellationRuntime struct {
@@ -444,7 +456,7 @@ func TestH08DeadlineRollbackAndRecoveryFailure(t *testing.T) {
 	if err := s.Activate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Stage(nativeCandidate(t, priv, "v2", false)); err != nil {
+	if err := s.Stage(nativeUpdate(t, priv, "v1", "v2", false)); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -457,7 +469,7 @@ func TestH08DeadlineRollbackAndRecoveryFailure(t *testing.T) {
 		t.Fatal("fresh rollback context was not used")
 	}
 	s.runtime = &rollbackFailureRuntime{ReleaseRuntime: r}
-	if err := s.Stage(nativeCandidate(t, priv, "vbad", true)); err != nil {
+	if err := s.Stage(nativeUpdate(t, priv, "v1", "vbad", true)); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Activate(context.Background()); err == nil {

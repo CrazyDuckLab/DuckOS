@@ -14,11 +14,13 @@
  *     uploads the package bytes as canonical base64;
  *   - rollback carries the operator-supplied reason.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { APIClient, type FetchResult } from "../api/client";
 import { OtaUpdatesPage } from "../configurators/system";
 import { messages } from "../i18n/messages";
+import { updateMessages } from "../i18n/updates";
+import { initialPrefs, PrefsContext } from "../state/store";
 import type { Messages } from "../i18n/messages";
 import type { PageMeta } from "../pages/registry";
 
@@ -76,11 +78,23 @@ class OtaClient extends APIClient {
     data: { result: "staged" },
     age: 0,
   };
-  constructor(private status: FetchResult<unknown> = STATUS) {
+  ready: Awaited<ReturnType<APIClient["fetchReady"]>> = {
+    ok: true,
+    age: 0,
+    data: {
+      status: "ready",
+      buildVersion: "2026.10",
+      buildCommit: "a".repeat(40),
+    },
+  };
+  constructor(public status: FetchResult<unknown> = STATUS) {
     super({ token: "t", locale: "en", onFetch: () => {} } as never);
   }
   fetchUpgrade(): Promise<FetchResult<unknown>> {
     return Promise.resolve(this.status);
+  }
+  fetchReady() {
+    return Promise.resolve(this.ready);
   }
   upgradeActivate(): Promise<FetchResult<unknown>> {
     this.activateCalls += 1;
@@ -117,7 +131,190 @@ describe("OTA updates page", () => {
     expect(view.getByText("not verified")).toBeTruthy();
     expect(view.getByText("signature verified, health pending")).toBeTruthy();
     expect(view.queryByText("health-passed")).toBeNull();
+    expect(view.getByText("2026.10")).toBeVisible();
+    expect(view.getByText("a".repeat(40))).toBeVisible();
+    expect(view.getByRole("link", { name: "GitHub Releases" })).toHaveAttribute(
+      "href",
+      "https://github.com/CrazyDuckLab/DuckOS/releases",
+    );
+    expect(
+      view.getByText(/\.tar\.gz archives are for fresh installs/),
+    ).toBeVisible();
   });
+
+  it.each(["activate", "rollback"] as const)(
+    "keeps %s pending after accepted and reads the new running build on refresh",
+    async (action) => {
+      const client = new OtaClient();
+      client.activateResult = client.rollbackResult = {
+        ok: true,
+        data: { result: "accepted" },
+        age: 0,
+      };
+      const view = renderOta(client);
+      const button = await view.findByTestId("ota-" + action);
+      fireEvent.click(button);
+      fireEvent.click(button);
+      const notice = await view.findByRole("status");
+      expect(notice).toHaveAttribute("data-state", "warn");
+      expect(notice).toHaveTextContent(
+        action === "activate"
+          ? "Activation request accepted."
+          : "Rollback request accepted.",
+      );
+      expect(notice).toHaveTextContent(/sign in again/);
+      expect(notice).not.toHaveTextContent(/health-verified|promoted back/);
+      expect(button).toBeDisabled();
+      const next = action === "activate" ? "2026.11" : "2026.09";
+      client.status = {
+        ok: true,
+        age: 0,
+        data: {
+          healthy: true,
+          currentRelease:
+            action === "activate" ? "rel-2026.11-b" : "rel-2026.09-z",
+          previousRelease: "rel-2026.10-a",
+        },
+      };
+      client.ready = {
+        ok: true,
+        age: 0,
+        data: {
+          status: "ready",
+          buildVersion: next,
+          buildCommit: "b".repeat(40),
+        },
+      };
+      const refresh = view.getByRole("button", { name: "Refresh status" });
+      await waitFor(() => expect(refresh).toBeEnabled());
+      fireEvent.click(refresh);
+      expect(await view.findByText(next)).toBeVisible();
+      expect(view.getByText("b".repeat(40))).toBeVisible();
+      expect(view.queryByText("2026.10")).toBeNull();
+      expect(view.queryByText(updateMessages.en.wait)).toBeNull();
+      expect(view.getByText("health-passed")).toBeVisible();
+      expect(client.activateCalls + client.rollbackCalls).toBe(1);
+    },
+  );
+
+  it("keeps the acknowledgement and prompts for sign-in when restart expires the session", async () => {
+    const client = new OtaClient();
+    client.activateResult = { ok: true, data: { result: "accepted" }, age: 0 };
+    const view = renderOta(client);
+    const button = await view.findByTestId("ota-activate");
+    client.status = client.ready = {
+      ok: false,
+      reason: "unauthorized",
+      message: "unauthorized",
+    };
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(await view.findByText(updateMessages.en.signIn)).toBeVisible();
+    expect(view.getByText("Activation request accepted.")).toBeVisible();
+    expect(
+      view.queryByText("Candidate activated and health-verified."),
+    ).toBeNull();
+  });
+
+  it("checks official release IDs against readiness when the supervisor omits currentVersion", async () => {
+    const client = new OtaClient();
+    client.status = {
+      ok: true,
+      age: 0,
+      data: { currentRelease: "v1.0.4", healthy: true },
+    };
+    const view = renderOta(client);
+    expect(await view.findByText("v1.0.4")).toBeVisible();
+    expect(view.getByText("2026.10")).toBeVisible();
+    expect(view.queryByText("health-passed")).toBeNull();
+    expect(view.getByText("not verified")).toBeVisible();
+  });
+
+  it("does not confirm a transition when running and selected versions differ", async () => {
+    const client = new OtaClient();
+    const view = renderOta(client);
+    const button = await view.findByTestId("ota-activate");
+    client.activateResult = { ok: true, data: { result: "accepted" }, age: 0 };
+    client.status = {
+      ok: true,
+      age: 0,
+      data: {
+        currentRelease: "rel-2026.11-b",
+        currentVersion: "2026.11",
+        healthy: true,
+      },
+    };
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(await view.findByText(updateMessages.en.wait)).toBeVisible();
+    await waitFor(() =>
+      expect(
+        view.getByRole("button", { name: "Refresh status" }),
+      ).toBeEnabled(),
+    );
+    expect(view.getByText("2026.10")).toBeVisible();
+    expect(view.queryByText("health-passed")).toBeNull();
+    expect(view.getByText(updateMessages.en.wait)).toBeVisible();
+  });
+
+  it("keeps the acknowledgement visible if the API goes offline during restart", async () => {
+    const client = new OtaClient();
+    const view = renderOta(client);
+    const button = await view.findByTestId("ota-rollback");
+    client.rollbackResult = { ok: true, age: 0, data: { result: "accepted" } };
+    client.status = client.ready = {
+      ok: false,
+      reason: "network",
+      message: "API offline",
+    };
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(await view.findByText("API offline")).toBeVisible();
+    expect(view.getByText(updateMessages.en.rollbackAccepted)).toBeVisible();
+    expect(view.getByText(updateMessages.en.wait)).toBeVisible();
+    expect(
+      view.queryByText("Previous release promoted back to active."),
+    ).toBeNull();
+  });
+
+  it("does not promote an unrecognized response to success", async () => {
+    const client = new OtaClient();
+    client.rollbackResult = { ok: true, age: 0, data: {} };
+    const view = renderOta(client);
+    const button = await view.findByTestId("ota-rollback");
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(await view.findByText(/result is unknown/)).toBeVisible();
+    expect(
+      view.queryByText("Previous release promoted back to active."),
+    ).toBeNull();
+  });
+
+  it.each(["ru", "de", "es"] as const)(
+    "explains pending work and upload requirements in %s",
+    async (locale) => {
+      const client = new OtaClient();
+      client.rollbackResult = {
+        ok: true,
+        age: 0,
+        data: { result: "accepted" },
+      };
+      const view = render(
+        <PrefsContext.Provider
+          value={{ state: { ...initialPrefs, locale }, dispatch: vi.fn() }}
+        >
+          <OtaUpdatesPage page={PAGE} bundle={messages.en} client={client} />
+        </PrefsContext.Provider>,
+      );
+      const copy = updateMessages[locale];
+      const button = await view.findByTestId("ota-rollback");
+      expect(view.getByText(copy.guide)).toBeVisible();
+      fireEvent.click(button);
+      fireEvent.click(button);
+      expect(await view.findByText(copy.wait)).toBeVisible();
+      expect(view.getByText(copy.rollbackAccepted)).toBeVisible();
+    },
+  );
 
   it("activation requires an explicit confirm click, then POSTs once", async () => {
     const client = new OtaClient();
@@ -185,6 +382,14 @@ describe("OTA updates page", () => {
     fireEvent.change(view.getByLabelText("Release architecture"), {
       target: { value: "amd64" },
     });
+    for (const file of [
+      new File(["archive"], "fresh.tar.gz"),
+      { name: "oversized.duck", size: 48 * 1024 * 1024 },
+    ]) {
+      fireEvent.change(fileInput, { target: { files: [file] } });
+      expect(view.getByText(/64 MiB/)).toBeVisible();
+      expect(client.stageCalls).toBe(0);
+    }
     fireEvent.change(fileInput, {
       target: { files: [new File([new Uint8Array([1, 2, 3])], "pkg.duck")] },
     });
@@ -200,7 +405,7 @@ describe("OTA updates page", () => {
     await waitFor(() => {
       expect(
         view.getByText(
-          "Package staged. The orchestrator verified the signature before any disk write.",
+          "Signature verified. The package is staged and waiting for activation.",
         ),
       ).toBeTruthy();
     });

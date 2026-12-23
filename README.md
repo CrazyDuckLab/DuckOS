@@ -1,19 +1,20 @@
 <p align="center">
-  <img src="docs/assets/presentation/duckos-v1.png" width="100%" alt="DuckOS 1.0.3 for Debian 13">
+  <img src="docs/assets/presentation/duckos-v1.png" width="100%" alt="DuckOS 1.0.4 for Debian 13">
 </p>
 
 <h1 align="center">DuckOS</h1>
 <p align="center"><strong>A router for Debian 13</strong><br>Manage your network from a browser. The panel runs on the router and works without a cloud account.</p>
 
 <p align="center">
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.3/duckos-v1.0.3-linux-amd64.tar.gz"><img src="docs/assets/presentation/amd64.svg" width="29%" alt="Download AMD64"></a>
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.3/duckos-v1.0.3-linux-arm64.tar.gz"><img src="docs/assets/presentation/arm64.svg" width="29%" alt="Download ARM64"></a>
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.3/duckos-v1.0.3-linux-armv7.tar.gz"><img src="docs/assets/presentation/armv7.svg" width="29%" alt="Download ARMv7"></a>
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.4/duckos-v1.0.4-linux-amd64.tar.gz"><img src="docs/assets/presentation/amd64.svg" width="29%" alt="Download AMD64"></a>
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.4/duckos-v1.0.4-linux-arm64.tar.gz"><img src="docs/assets/presentation/arm64.svg" width="29%" alt="Download ARM64"></a>
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.4/duckos-v1.0.4-linux-armv7.tar.gz"><img src="docs/assets/presentation/armv7.svg" width="29%" alt="Download ARMv7"></a>
 </p>
 <p align="center">
   <a href="docs/install.md"><b>Install</b></a> &nbsp;·&nbsp;
+  <a href="docs/user/updates-and-rollback.md"><b>Update an existing router</b></a> &nbsp;·&nbsp;
   <a href="docs/user/README.md">User guide</a> &nbsp;·&nbsp;
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/tag/v1.0.3">Release notes &amp; checksums</a> &nbsp;·&nbsp;
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/tag/v1.0.4">Release notes &amp; checksums</a> &nbsp;·&nbsp;
   <a href="README.ru.md">На русском</a>
 </p>
 
@@ -79,7 +80,11 @@ Suppose you change a route over SSH and the session freezes. If the panel offere
 
 ## Updating an existing router
 
-The three archives above are for fresh installations. An in-place update requires a signed `.duck` package, trusted keys and a configured supervisor. On a new router there may be no previous version to roll back to. [Check the update requirements](docs/user/updates-and-rollback.md) before scheduling downtime.
+DuckOS 1.0.4 adds signed `.duck` packages on GitHub. The three `.tar.gz` downloads at the top are for fresh installations. On a running router, start by reading `/opt/duckos/current/VERSION`.
+
+1. **Set up trust once.** Follow the [update and rollback guide](docs/user/updates-and-rollback.md) to verify `enable-updates.sh` and run it with the signed package that matches the **installed version and architecture**. This gives DuckOS a verified copy to return to.
+2. **Update one release at a time.** Follow **v1.0.2 → v1.0.3 → v1.0.4** from your current version. Sign in as Owner, upload the next `.duck` in [Updates](http://127.0.0.1:8080/#/system/updates) through your SSH tunnel and confirm activation.
+3. **Check each restart.** The older dashboard can report success as soon as the request is accepted. Sign in again and check the running version and commit before moving on. The 1.0.4 dashboard shows both on the Updates page.
 
 [Safe Apply](docs/user/safe-apply.md) · [Recovery](docs/user/recovery.md)
 
@@ -97,4 +102,4 @@ If you run DuckOS on your router, I’d appreciate a star on GitHub.
 
 ## По-русски
 
-[Обзор DuckOS на русском](README.ru.md) · [Установка и первый вход](docs/user/quick-start-ru.md) · [Руководство со снимками экрана](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.3/DuckOS-guide-RU.html) · [Скачать DuckOS](https://github.com/CrazyDuckLab/DuckOS/releases/latest)
+[Обзор DuckOS на русском](README.ru.md) · [Установка и первый вход](docs/user/quick-start-ru.md) · [Руководство со снимками экрана](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.4/DuckOS-guide-RU.html) · [Скачать DuckOS](https://github.com/CrazyDuckLab/DuckOS/releases/latest)

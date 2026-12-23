@@ -39,6 +39,8 @@ IPAddressDeny=any
 IPAddressAllow=localhost
 LimitCORE=0
 LimitNOFILE=128
+# Leave space for the staged archive, native probes and file cache.
+Environment=GOMEMLIMIT=256MiB
 MemoryMax=512M
 TasksMax=32
 StandardOutput=journal
