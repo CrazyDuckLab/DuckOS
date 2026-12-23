@@ -316,14 +316,20 @@ func TestF8OverloadShedsAndRecovers(t *testing.T) {
 // request are dropped by the header deadline, keeping slots available.
 func TestF8SlowHeaderCannotHoldSlots(t *testing.T) {
 	bin, _ := (&fakeNFT{}).script(t)
-	sock := startTestLauncherSimple(t, bin, uint32(os.Getuid()))
-	silent := make([]net.Conn, 0, MaxConcurrentConns)
+	// As in TestF8OverloadShedsAndRecovers, queue the complete ping before
+	// serving. Otherwise an immediate 503 can race the client's frame write.
+	sock := filepath.Join(t.TempDir(), "nft-launcher.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
 	for i := 0; i < MaxConcurrentConns; i++ {
 		conn, err := net.DialTimeout("unix", sock, time.Second)
 		if err != nil {
 			t.Fatalf("dial %d: %v", i, err)
 		}
-		silent = append(silent, conn)
+		defer conn.Close()
 	}
 	// While the silent connections hold slots, a NEW connection must
 	// still be answered (503 overload, not a hang), thanks to the
@@ -337,14 +343,12 @@ func TestF8SlowHeaderCannotHoldSlots(t *testing.T) {
 	if err := EncodeFrame(conn, Request{Op: OpPing}); err != nil {
 		t.Fatal(err)
 	}
+	go func() { _ = ServeListener(ln, bin, uint32(os.Getuid())) }()
 	var resp Response
 	if err := DecodeFrame(conn, &resp); err != nil {
 		t.Fatalf("overflow connection must be answered, not hung: %v", err)
 	}
-	for _, c := range silent {
-		c.Close()
-	}
-	if resp.Status != 200 && resp.Status != 503 {
-		t.Fatalf("unexpected status %d", resp.Status)
+	if resp.Status != 200 && !(resp.Status == 503 && resp.Code == "overloaded") {
+		t.Fatalf("unexpected overflow response: %+v", resp)
 	}
 }
