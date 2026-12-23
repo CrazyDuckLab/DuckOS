@@ -54,6 +54,8 @@ Download the **next** `.duck` from GitHub Releases to the computer you use to op
 | arm64 | [duckos-v1.0.4-linux-arm64.duck](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.4/duckos-v1.0.4-linux-arm64.duck) | `v1.0.4` | `arm64` |
 | armhf | [duckos-v1.0.4-linux-armv7.duck](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.4/duckos-v1.0.4-linux-armv7.duck) | `v1.0.4` | `arm` |
 
+**Leave a minute between switches**, including after initial installation. The API and Agent each allow five starts in 60 seconds. Leave room for automatic recovery. If an upload drops, check the candidate and the running version. Repeat the upload only if the previous release is healthy and the candidate is absent.
+
 1. Sign in as Owner through your [SSH tunnel](getting-started.md). Open [Updates](http://127.0.0.1:8080/#/system/updates). Enter both fields including the `v`, then the architecture. Choose the file. This uploads it for verification.
 2. Check the candidate and the current release. If the correct candidate is already present, skip uploading it again. Activate it and confirm.
 3. Wait for services to restart. In v1.0.2 and v1.0.3 an early success message can appear while the check is still running. Reload, sign in again and check that the current release and the running build match the target, the previous release matches the old version and health has passed. You can also run `/opt/duckos/current/bin/duck --version` on the router and compare the commit with the release tag. Check your network and a client device.
@@ -63,3 +65,15 @@ Download the **next** `.duck` from GitHub Releases to the computer you use to op
 Check **Previous release** first. Select **Roll back** and confirm. Sign in again and repeat step 3 with the versions reversed. This switches the software. Accounts and network settings are shared, so changes made after the update stay in effect. To return to the newer version, confirm it is now listed as Previous and roll back again.
 
 If the service cannot verify a new build, it tries to restore the prior one. If the status is unclear, stop and check `sudo journalctl -u duck-updater -u duck-agent -u duck-api -n 80 --no-pager` locally. Keep the journal and release files intact. See [recovery](recovery.md).
+
+### If systemd throttled a rapid series of switches
+
+Inspect `systemctl show duck-agent duck-api -p Id -p Result`. Only for `start-limit-hit` with no other underlying failure, wait for the operation to finish and at least a minute after the last start attempt. At the console, check that `readlink /opt/duckos/current` and `sudo readlink /var/lib/duckos-updater/active` name the same release. The former includes a `releases/` prefix. If they differ, stop and preserve the journal.
+
+```sh
+sudo systemctl start duck-agent.service duck-api.service
+sudo systemctl restart duck-updater.service
+sudo systemctl is-active duck-agent duck-api duck-updater
+```
+
+Sign in again and check the build and connectivity. A prior failed transition can leave health unconfirmed until a successful switch. If `recovery_required` persists, stop and inspect the journal. Keep the restart limit and both releases intact.

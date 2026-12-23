@@ -9,13 +9,13 @@ select_package() {
   case "$1/$2" in
     amd64/x86_64)
       arch=amd64
-      digest=a550030bf436f987acea9d974c8fe22524396c59f6927b2de64cd3f225bb1197 ;;
+      digest=bfc0077180f565d8daca02d0bcc0f0327f74a3b1a1541cb9c5501d9392974096 ;;
     arm64/aarch64|arm64/arm64)
       arch=arm64
-      digest=ecd8d55aef8ed80c3846947a7466c5878be17198e5104728ed4711edaf1ddd48 ;;
+      digest=e48ee1c67ae7565947cb222eff68b4e959e3456d766e2ae41562dd1fb821d1c1 ;;
     armhf/armv7l|armhf/armv8l|armhf/aarch64)
       arch=armv7
-      digest=f1ba40b1d58fac2a399e0e66f1c99048804e8ab08dc95ff50374f42e725307d4 ;;
+      digest=a7c9b9ba868a81f62473754249b5f192df4a7ac656aa1feef5d154ed3ed6c48b ;;
     *) fail "Unsupported Debian architecture and kernel ($1/$2)." ;;
   esac
 }
@@ -80,7 +80,7 @@ finish_services() {
 
 main() {
   local mode=${1:-install} answer arch digest file artifact
-  local version=v1.0.3 base=https://github.com/CrazyDuckLab/DuckOS/releases/download
+  local version=v1.0.4 base=https://github.com/CrazyDuckLab/DuckOS/releases/download
   case "$mode" in
     --help|-h) echo 'Usage: bash get.sh [--check | --download | --yes]'; return ;;
     --check|--download|--yes|install) ;;
