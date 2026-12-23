@@ -1,19 +1,19 @@
 <p align="center">
-  <img src="docs/assets/presentation/duckos-v1.png" width="100%" alt="DuckOS 1.0.2 for Debian 13">
+  <img src="docs/assets/presentation/duckos-v1.png" width="100%" alt="DuckOS 1.0.3 for Debian 13">
 </p>
 
 <h1 align="center">DuckOS</h1>
 <p align="center"><strong>A router for Debian 13</strong><br>Manage your network from a browser. The panel runs on the router and works without a cloud account.</p>
 
 <p align="center">
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.2/duckos-v1.0.2-linux-amd64.tar.gz"><img src="docs/assets/presentation/amd64.svg" width="29%" alt="Download AMD64"></a>
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.2/duckos-v1.0.2-linux-arm64.tar.gz"><img src="docs/assets/presentation/arm64.svg" width="29%" alt="Download ARM64"></a>
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.2/duckos-v1.0.2-linux-armv7.tar.gz"><img src="docs/assets/presentation/armv7.svg" width="29%" alt="Download ARMv7"></a>
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.3/duckos-v1.0.3-linux-amd64.tar.gz"><img src="docs/assets/presentation/amd64.svg" width="29%" alt="Download AMD64"></a>
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.3/duckos-v1.0.3-linux-arm64.tar.gz"><img src="docs/assets/presentation/arm64.svg" width="29%" alt="Download ARM64"></a>
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.3/duckos-v1.0.3-linux-armv7.tar.gz"><img src="docs/assets/presentation/armv7.svg" width="29%" alt="Download ARMv7"></a>
 </p>
 <p align="center">
   <a href="docs/install.md"><b>Install</b></a> &nbsp;·&nbsp;
   <a href="docs/user/README.md">User guide</a> &nbsp;·&nbsp;
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/tag/v1.0.2">Release notes &amp; checksums</a> &nbsp;·&nbsp;
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/tag/v1.0.3">Release notes &amp; checksums</a> &nbsp;·&nbsp;
   <a href="README.ru.md">На русском</a>
 </p>
 
@@ -97,4 +97,4 @@ If you run DuckOS on your router, I’d appreciate a star on GitHub.
 
 ## По-русски
 
-[Обзор DuckOS на русском](README.ru.md) · [Установка и первый вход](docs/user/quick-start-ru.md) · [Руководство со снимками экрана](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.2/DuckOS-guide-RU.html) · [Скачать DuckOS](https://github.com/CrazyDuckLab/DuckOS/releases/latest)
+[Обзор DuckOS на русском](README.ru.md) · [Установка и первый вход](docs/user/quick-start-ru.md) · [Руководство со снимками экрана](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.3/DuckOS-guide-RU.html) · [Скачать DuckOS](https://github.com/CrazyDuckLab/DuckOS/releases/latest)

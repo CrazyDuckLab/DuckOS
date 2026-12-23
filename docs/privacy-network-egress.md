@@ -1,9 +1,9 @@
 # Privacy and network egress
 
-## DuckOS 1.0.2
+## DuckOS 1.0.3
 
 The [one-command installation](install.md) fetches `get.sh` from GitHub.
-The [release script](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.2/get.sh)
+The [release script](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.3/get.sh)
 downloads the archive for your architecture over HTTPS and checks its SHA-256
 digest. Both `--download` and `--check` fetch the archive without installing packages.
 
@@ -24,7 +24,7 @@ for the separate procedure for signed `.duck` packages.
 
 The rest of this page records the beta.2 review. Its package list, endpoint
 search and telemetry findings apply only to that build. The review did not
-cover the 1.0.2 release.
+cover the 1.0.3 release.
 
 The classification is evidence-backed. Every category below links
 either to a documented behaviour in the supported installer, the public

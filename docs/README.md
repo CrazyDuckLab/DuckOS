@@ -1,4 +1,4 @@
-# DuckOS v1.0.2
+# DuckOS v1.0.3
 
 [DuckOS на русском](../README.ru.md) · [Как проверить сеть](user/network-ru.md) · [English overview](../README.md)
 

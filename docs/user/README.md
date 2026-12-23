@@ -1,4 +1,4 @@
-# DuckOS 1.0.2 user guide
+# DuckOS 1.0.3 user guide
 
 [Первый вход](quick-start-ru.md) · [Проверка сети](network-ru.md) · [Screenshots](../assets/screenshots/README.md)
 

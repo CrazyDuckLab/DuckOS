@@ -221,12 +221,22 @@ export interface PersistedPrefs {
   sidebarCollapsed: boolean;
 }
 
+// Keep display choices across sign-in when the browser blocks storage.
+let tabPrefs: PersistedPrefs | null = null;
+
 export function loadPersisted(): Partial<PersistedPrefs> | null {
   if (typeof window === "undefined") return null;
+  if (tabPrefs) return tabPrefs;
   try {
     const raw = window.localStorage.getItem(PERSIST_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
+    // Older login screens kept separate keys. Existing workspace choices
+    // take priority, and the next save uses only the shared preferences.
+    const parsed = raw
+      ? JSON.parse(raw)
+      : {
+          locale: window.localStorage.getItem("duckos.locale"),
+          theme: window.localStorage.getItem("duckos.theme"),
+        };
     if (typeof parsed !== "object" || parsed === null) return null;
     // Keep only known-good values; anything else (older schema, manual
     // edits) falls back to the in-memory default for that key.
@@ -248,7 +258,7 @@ export function loadPersisted(): Partial<PersistedPrefs> | null {
       out.theme = parsed.theme;
     if (typeof parsed.sidebarCollapsed === "boolean")
       out.sidebarCollapsed = parsed.sidebarCollapsed;
-    return out;
+    return Object.keys(out).length ? out : null;
   } catch {
     return null;
   }
@@ -256,16 +266,16 @@ export function loadPersisted(): Partial<PersistedPrefs> | null {
 
 export function persist(state: PrefsState): void {
   if (typeof window === "undefined") return;
+  const subset: PersistedPrefs = {
+    locale: state.locale,
+    mode: state.mode,
+    theme: state.theme,
+    sidebarCollapsed: state.sidebarCollapsed,
+  };
   try {
-    const subset: PersistedPrefs = {
-      locale: state.locale,
-      mode: state.mode,
-      theme: state.theme,
-      sidebarCollapsed: state.sidebarCollapsed,
-    };
     window.localStorage.setItem(PERSIST_KEY, JSON.stringify(subset));
+    tabPrefs = null;
   } catch {
-    // localStorage may be unavailable in private mode; failing silently is
-    // safer than crashing the shell.
+    tabPrefs = subset;
   }
 }

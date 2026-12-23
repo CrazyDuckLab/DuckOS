@@ -1,4 +1,4 @@
-# DuckOS v1.0.2 platform matrix
+# DuckOS v1.0.3 platform matrix
 
 | Debian 13 target | Package | Environment |
 | --- | --- | --- |

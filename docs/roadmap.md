@@ -1,6 +1,6 @@
 # DuckOS roadmap
 
-[DuckOS 1.0.2](release-notes.md) checks network adapters before installation. If Debian only sees the loopback interface, you can attach an adapter and run the installer again. The first sign-in and owner setup screens now fit narrow phones.
+[DuckOS 1.0.3](release-notes.md) remembers the language and theme you choose at sign-in. The same settings apply to owner setup and the dashboard. Signing out returns you to the login form.
 
 Next we want to test more Wi-Fi adapters and LTE modems, run DuckOS on a wider range of ARM devices and make the first network setup easier.
 
@@ -8,7 +8,7 @@ If you’ve tried DuckOS on your hardware, include the Debian version, device mo
 
 ## Дальнейшие планы
 
-В [DuckOS 1.0.2](release-notes.md) установщик заранее проверяет сетевые карты. Если Debian видит только интерфейс `lo`, подключите адаптер и запустите установку ещё раз. На телефоне при первом входе теперь видны оба переключателя — язык и тема.
+В [DuckOS 1.0.3](release-notes.md) можно сразу выбрать язык и тему для входа и работы с панелью. После выхода даже с первой настройки вы вернётесь к обычной форме входа.
 
 Дальше хотим проверить больше адаптеров Wi-Fi и модемов LTE, испытать DuckOS на разных устройствах ARM и упростить первую настройку сети.
 

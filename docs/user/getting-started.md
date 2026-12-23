@@ -24,6 +24,6 @@ Choose a username, display name and unique password. The password must contain 1
 
 Use **Full → Network → Interfaces** to find the port carrying your SSH session. Compare its address with the one you used above. Leave it in place while you set up the LAN and WAN. If the panel asks you to confirm a change, test access from a second session first.
 
-Press **Ctrl+K** or **⌘K** to find a page or device. Use the globe icon to switch languages.
+Press **Ctrl+K** or **⌘K** to find a page or device. Choose the language and theme on the sign-in page. The dashboard remembers them in this browser. Use the globe icon to switch languages after sign-in.
 
 [Easy mode](easy-mode.md) · [Full mode](full-mode.md) · [Safe Apply](safe-apply.md) · [Troubleshooting](troubleshooting.md)

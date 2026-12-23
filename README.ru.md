@@ -1,19 +1,19 @@
 <p align="center">
-  <img src="docs/assets/presentation/duckos-v1.png" width="100%" alt="DuckOS 1.0.2 для Debian 13">
+  <img src="docs/assets/presentation/duckos-v1.png" width="100%" alt="DuckOS 1.0.3 для Debian 13">
 </p>
 
 <h1 align="center">DuckOS</h1>
 <p align="center"><strong>Маршрутизатор на Debian 13</strong><br>Панель работает на самом роутере. Для управления сетью достаточно браузера, учётная запись в облаке не нужна.</p>
 
 <p align="center">
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.2/duckos-v1.0.2-linux-amd64.tar.gz"><img src="docs/assets/presentation/amd64.svg" width="29%" alt="Скачать AMD64"></a>
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.2/duckos-v1.0.2-linux-arm64.tar.gz"><img src="docs/assets/presentation/arm64.svg" width="29%" alt="Скачать ARM64"></a>
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.2/duckos-v1.0.2-linux-armv7.tar.gz"><img src="docs/assets/presentation/armv7.svg" width="29%" alt="Скачать ARMv7"></a>
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.3/duckos-v1.0.3-linux-amd64.tar.gz"><img src="docs/assets/presentation/amd64.svg" width="29%" alt="Скачать AMD64"></a>
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.3/duckos-v1.0.3-linux-arm64.tar.gz"><img src="docs/assets/presentation/arm64.svg" width="29%" alt="Скачать ARM64"></a>
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.3/duckos-v1.0.3-linux-armv7.tar.gz"><img src="docs/assets/presentation/armv7.svg" width="29%" alt="Скачать ARMv7"></a>
 </p>
 <p align="center">
   <a href="docs/user/quick-start-ru.md"><b>Установка</b></a> &nbsp;·&nbsp;
   <a href="docs/user/network-ru.md">Настройка сети</a> &nbsp;·&nbsp;
-  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/tag/v1.0.2">Выпуск и контрольные суммы</a> &nbsp;·&nbsp;
+  <a href="https://github.com/CrazyDuckLab/DuckOS/releases/tag/v1.0.3">Выпуск и контрольные суммы</a> &nbsp;·&nbsp;
   <a href="README.md">English</a>
 </p>
 
@@ -86,4 +86,4 @@ ssh -N -L 8080:127.0.0.1:8080 user@192.0.2.10
 
 Если ваш роутер работает на DuckOS, буду рад звезде на GitHub.
 
-[Что нового в 1.0.2](docs/release-notes.md#на-русском) · [Руководство со снимками экрана](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.2/DuckOS-guide-RU.html) · [Архитектура (EN)](docs/architecture.md) · [Безопасность (EN)](SECURITY.md) · [Лицензия](LICENSE)
+[Что нового в 1.0.3](docs/release-notes.md#на-русском) · [Руководство со снимками экрана](https://github.com/CrazyDuckLab/DuckOS/releases/download/v1.0.3/DuckOS-guide-RU.html) · [Архитектура (EN)](docs/architecture.md) · [Безопасность (EN)](SECURITY.md) · [Лицензия](LICENSE)

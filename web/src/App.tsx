@@ -13,7 +13,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { APIClient } from "./api/client";
 import { AppShell } from "./shell/AppShell";
 import { PagesRouter } from "./pages/Router";
-import { IdentityLogin } from "./IdentityLogin";
+import { IdentityLogin, identityRequest } from "./IdentityLogin";
 import { ALL_PAGES, PAGES_BY_ROUTE } from "./pages/registry";
 import { messages } from "./i18n/messages";
 import { BrandMark, Icon } from "./icons";
@@ -27,6 +27,9 @@ const SESSION_KEY = "duckos.v1.session.v1";
 
 export function App({ identityMode }: AppProps) {
   const [token, setToken] = useState<string | null>(() => loadToken());
+  const [needsEnrollment, setNeedsEnrollment] = useState(
+    identityMode === "enroll",
+  );
   const [error, setError] = useState<string>("");
 
   const client = useMemo(() => {
@@ -54,9 +57,10 @@ export function App({ identityMode }: AppProps) {
     }
     return (
       <IdentityLogin
-        enroll={identityMode === "enroll"}
+        enroll={needsEnrollment}
         error={error}
         onConnect={(t) => {
+          setNeedsEnrollment(false);
           persistToken(t);
           setToken(t);
           setError("");
@@ -78,6 +82,11 @@ export function App({ identityMode }: AppProps) {
         signOut={() => {
           persistToken(null);
           setToken(null);
+          if (identityMode !== "legacy") {
+            void identityRequest("logout", {}, token).catch(() => {
+              // Never restore a local session when the server is unreachable.
+            });
+          }
         }}
         renderRoute={(route, navigate) => (
           // key={route}: the boundary state must NOT survive hash

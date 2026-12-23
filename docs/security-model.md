@@ -1,6 +1,6 @@
 # DuckOS security model
 
-For DuckOS 1.0.2, see the [security policy](../SECURITY.md) for the Agent's
+For DuckOS 1.0.3, see the [security policy](../SECURITY.md) for the Agent's
 privileges, dashboard access and vulnerability reporting. The beta reports
 below cover the builds tested at the time.
 

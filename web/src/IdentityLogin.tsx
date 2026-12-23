@@ -1,97 +1,73 @@
-import { useState, type FormEvent } from "react";
+import { useLayoutEffect, useReducer, useState, type FormEvent } from "react";
 import { BrandMark, Icon } from "./icons";
 import { LOCALES, type Locale } from "./i18n/messages";
+import { loginMessages } from "./i18n/login";
+import {
+  initialPrefs,
+  loadPersisted,
+  persist,
+  prefsReducer,
+  type PrefsAction,
+  type PrefsState,
+  type Theme,
+} from "./state/store";
 
-// PreAuthSettings: a small language + theme selector that
-// lives on the login / enrollment screen. It is gated only by
-// the OS-level localStorage boundary, NOT by Owner session:
-// the operator can pick a language or theme before any Owner
-// exists. The selection takes effect on
-// document.documentElement so the AppShell sees it on the very
-// next render after the session connects.
-type Theme = "system" | "light" | "dark";
+function useLoginPreferences() {
+  // Read the same preferences as AppShell. Opening the form alone should
+  // never write defaults or overwrite an operator's existing choices.
+  const [initial] = useState(() => ({ ...initialPrefs, ...loadPersisted() }));
+  const [prefs, dispatch] = useReducer(prefsReducer, initial);
+  const { locale, theme } = prefs;
+  useLayoutEffect(() => {
+    if (prefs !== initial) persist(prefs);
+  }, [initial, prefs]);
 
-function readLocale(): Locale {
-  if (typeof localStorage !== "undefined") {
-    const v = localStorage.getItem("duckos.locale");
-    if (v === "en" || v === "ru" || v === "de" || v === "es") return v;
-  }
-  return "en";
-}
+  useLayoutEffect(() => {
+    document.documentElement.lang = locale;
+    document.documentElement.dataset.locale = locale;
+  }, [locale]);
 
-function readTheme(): Theme {
-  if (typeof localStorage !== "undefined") {
-    const v = localStorage.getItem("duckos.theme");
-    if (v === "system" || v === "light" || v === "dark") return v;
-  }
-  return "system";
-}
-
-function applyTheme(theme: Theme) {
-  if (typeof document === "undefined") return;
-  const root = document.documentElement;
-  let resolved: "light" | "dark";
-  if (theme === "system") {
-    const prefersDark =
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches;
-    resolved = prefersDark ? "dark" : "light";
-  } else {
-    resolved = theme;
-  }
-  root.setAttribute("data-theme", resolved);
-  root.setAttribute("data-theme-pref", theme);
-}
-
-function applyLocale(locale: Locale) {
-  if (typeof document === "undefined") return;
-  document.documentElement.setAttribute("data-locale", locale);
-}
-
-function PreAuthSettings() {
-  const [locale, setLocaleState] = useState<Locale>(readLocale);
-  const [theme, setThemeState] = useState<Theme>(readTheme);
-  // Apply immediately on mount and on every change. The
-  // effect runs synchronously before paint so the login
-  // screen itself respects the operator's pick.
-  applyLocale(locale);
-  applyTheme(theme);
-  function setLocale(next: Locale) {
-    setLocaleState(next);
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem("duckos.locale", next);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.dataset.themePref = theme;
+    if (theme !== "system") {
+      root.dataset.theme = theme;
+      return;
     }
-    applyLocale(next);
-  }
-  function setTheme(next: Theme) {
-    setThemeState(next);
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem("duckos.theme", next);
-    }
-    applyTheme(next);
-  }
-  // Follow System changes at runtime via matchMedia.
-  if (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function"
-  ) {
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = () => {
-      if (readTheme() === "system") applyTheme("system");
+    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+    const update = () => {
+      root.dataset.theme = media?.matches ? "dark" : "light";
     };
-    if (typeof mq.addEventListener === "function") {
-      mq.addEventListener("change", onChange);
-    }
-  }
+    update();
+    media?.addEventListener?.("change", update);
+    return () => media?.removeEventListener?.("change", update);
+  }, [theme]);
+  return [prefs, dispatch] as const;
+}
+
+function PreAuthSettings({
+  prefs: { locale, theme },
+  dispatch,
+}: {
+  prefs: Pick<PrefsState, "locale" | "theme">;
+  dispatch: React.Dispatch<PrefsAction>;
+}) {
+  const labels = loginMessages[locale];
   return (
-    <div className="pre-auth-settings" aria-label="Display preferences">
+    <div
+      className="pre-auth-settings"
+      role="group"
+      aria-label={labels.preferences}
+    >
       <label className="pre-auth-row">
-        <span aria-hidden="true">Language</span>
+        <span aria-hidden="true">{labels.language}</span>
         <select
-          aria-label="Language"
+          name="language"
+          aria-label={labels.language}
           value={locale}
-          onChange={(e) => setLocale(e.target.value as Locale)}
+          onChange={(e) =>
+            dispatch({ type: "setLocale", locale: e.target.value as Locale })
+          }
         >
           {LOCALES.map((l) => (
             <option key={l.id} value={l.id}>
@@ -101,19 +77,38 @@ function PreAuthSettings() {
         </select>
       </label>
       <label className="pre-auth-row">
-        <span aria-hidden="true">Theme</span>
+        <span aria-hidden="true">{labels.theme}</span>
         <select
-          aria-label="Theme"
+          name="theme"
+          aria-label={labels.theme}
           value={theme}
-          onChange={(e) => setTheme(e.target.value as Theme)}
+          onChange={(e) =>
+            dispatch({ type: "setTheme", theme: e.target.value as Theme })
+          }
         >
-          <option value="system">System</option>
-          <option value="light">Light</option>
-          <option value="dark">Dark</option>
+          <option value="system">{labels.system}</option>
+          <option value="light">{labels.light}</option>
+          <option value="dark">{labels.dark}</option>
         </select>
       </label>
     </div>
   );
+}
+
+type LoginFailureKey =
+  | "tooManyAttempts"
+  | "invalidCredentials"
+  | "forbidden"
+  | "requestRejected"
+  | "passwordMismatch"
+  | "invalidUsername"
+  | "invalidResponse"
+  | "unavailable";
+
+class LoginFailure extends Error {
+  constructor(readonly key: LoginFailureKey) {
+    super(loginMessages.en[key]);
+  }
 }
 
 export async function identityRequest(path: string, body: unknown, token = "") {
@@ -129,17 +124,10 @@ export async function identityRequest(path: string, body: unknown, token = "") {
     signal: AbortSignal.timeout(15000),
   });
   if (!response.ok) {
-    if (response.status === 429)
-      throw new Error("Too many attempts. Wait a minute and try again.");
-    if (response.status === 401)
-      throw new Error("Credentials are invalid or the session expired.");
-    if (response.status === 403)
-      throw new Error(
-        "Enrollment is closed or this operation is not permitted.",
-      );
-    throw new Error(
-      "Request rejected. Check your input; passwords require 15–128 characters. If the error persists, inspect the local identity service.",
-    );
+    if (response.status === 429) throw new LoginFailure("tooManyAttempts");
+    if (response.status === 401) throw new LoginFailure("invalidCredentials");
+    if (response.status === 403) throw new LoginFailure("forbidden");
+    throw new LoginFailure("requestRejected");
   }
   return response.json();
 }
@@ -153,18 +141,21 @@ export function IdentityLogin({
   error: string;
   onConnect: (token: string) => void;
 }) {
+  const [prefs, dispatch] = useLoginPreferences();
+  const { locale } = prefs;
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [bootstrap, setBootstrap] = useState("");
-  const [failure, setFailure] = useState("");
+  const [failure, setFailure] = useState<LoginFailureKey | null>(null);
   const [busy, setBusy] = useState(false);
   const [needsEnrollment, setNeedsEnrollment] = useState(enroll);
+  const copy = loginMessages[locale];
   async function submit(event: FormEvent) {
     event.preventDefault();
-    setFailure("");
+    setFailure(null);
     if (needsEnrollment && password !== confirm) {
-      setFailure("Passwords do not match.");
+      setFailure("passwordMismatch");
       return;
     }
     // Mirrors the previously-attached HTML pattern. The regex is
@@ -173,9 +164,7 @@ export function IdentityLogin({
     // character class. See UD-002 in
     // docs/ui/V1_LIVE_QUALIFICATION_STATUS.md.
     if (!/^[a-z][a-z0-9._-]{0,47}$/.test(username)) {
-      setFailure(
-        "Username must start with a lowercase letter and contain only lowercase letters, digits, dots, underscores or dashes (1–48 characters).",
-      );
+      setFailure("invalidUsername");
       return;
     }
     setBusy(true);
@@ -188,15 +177,11 @@ export function IdentityLogin({
       }
       const result = await identityRequest("login", { username, password });
       if (typeof result.token !== "string" || result.token.length !== 64)
-        throw new Error("Invalid authentication response.");
+        throw new LoginFailure("invalidResponse");
       setPassword("");
       onConnect(result.token);
     } catch (caught) {
-      setFailure(
-        caught instanceof Error
-          ? caught.message
-          : "Authentication unavailable.",
-      );
+      setFailure(caught instanceof LoginFailure ? caught.key : "unavailable");
     } finally {
       setBusy(false);
     }
@@ -207,42 +192,36 @@ export function IdentityLogin({
         <div className="brand">
           <BrandMark />
           <span>
-            DuckOS<small>YOUR NETWORK. CLEARLY.</small>
+            DuckOS<small>{copy.tagline}</small>
           </span>
         </div>
-        <PreAuthSettings />
+        <PreAuthSettings prefs={prefs} dispatch={dispatch} />
       </div>
       <main className="login-content">
         <div className="login-story">
-          <div className="eyebrow accent-text">YOUR NETWORK. YOUR CONTROL.</div>
+          <div className="eyebrow accent-text">{copy.eyebrow}</div>
           <h1>
-            {needsEnrollment ? "Make it yours." : "Welcome back."}
+            {needsEnrollment ? copy.enrollHeading : copy.loginHeading}
             <br />
-            <span>Private by design.</span>
+            <span>{copy.privacy}</span>
           </h1>
-          <p>
-            {needsEnrollment
-              ? "Create the first Owner account on this installation. No default password. No external identity provider."
-              : "Sign in with your local DuckOS account. Permissions are enforced by the backend for every operation."}
-          </p>
-          <div className="login-caption">
-            Configuration changes remain protected by separate safety gates.
-          </div>
+          <p>{needsEnrollment ? copy.enrollIntro : copy.loginIntro}</p>
+          <div className="login-caption">{copy.caption}</div>
         </div>
         <section className="login-card glass" aria-labelledby="identity-title">
           <div className="login-icon">
             <Icon name="lock" />
           </div>
           <div className="eyebrow">
-            {needsEnrollment ? "FIRST-RUN ENROLLMENT" : "LOCAL ACCOUNT"}
+            {needsEnrollment ? copy.enrollLabel : copy.loginLabel}
           </div>
           <h2 id="identity-title">
-            {needsEnrollment ? "Create your Owner" : "Sign in to DuckOS"}
+            {needsEnrollment ? copy.enrollTitle : copy.loginTitle}
           </h2>
           <form onSubmit={submit}>
             {needsEnrollment && (
               <>
-                <label htmlFor="bootstrap">Installation bootstrap token</label>
+                <label htmlFor="bootstrap">{copy.bootstrap}</label>
                 <input
                   id="bootstrap"
                   type="password"
@@ -254,7 +233,7 @@ export function IdentityLogin({
                 />
               </>
             )}
-            <label htmlFor="username">Username</label>
+            <label htmlFor="username">{copy.username}</label>
             <input
               id="username"
               autoComplete="username"
@@ -272,7 +251,7 @@ export function IdentityLogin({
               required
               disabled={busy}
             />
-            <label htmlFor="password">Password</label>
+            <label htmlFor="password">{copy.password}</label>
             <input
               id="password"
               type="password"
@@ -288,7 +267,7 @@ export function IdentityLogin({
             />
             {needsEnrollment && (
               <>
-                <label htmlFor="confirm">Confirm password</label>
+                <label htmlFor="confirm">{copy.confirm}</label>
                 <input
                   id="confirm"
                   type="password"
@@ -298,15 +277,12 @@ export function IdentityLogin({
                   required
                   disabled={busy}
                 />
-                <p className="token-help">
-                  Use a unique passphrase of 15–128 characters. Enrollment
-                  closes permanently after the first Owner is created.
-                </p>
+                <p className="token-help">{copy.passwordHelp}</p>
               </>
             )}
             {(failure || error) && (
               <div className="login-error" role="alert">
-                {failure || error}
+                {failure ? copy[failure] : error}
               </div>
             )}
             <button
@@ -315,19 +291,16 @@ export function IdentityLogin({
               disabled={busy}
             >
               {busy
-                ? "Authenticating…"
+                ? copy.authenticating
                 : needsEnrollment
-                  ? "Create Owner & sign in"
-                  : "Open workspace"}
+                  ? copy.createOwner
+                  : copy.openWorkspace}
               <Icon name="arrow" />
             </button>
           </form>
           <div className="token-help">
             <Icon name="lock" />
-            <span>
-              Session token stays only in this tab’s memory. Idle sessions
-              expire after 30 minutes. Disconnect revokes the session.
-            </span>
+            <span>{copy.sessionHelp}</span>
           </div>
         </section>
       </main>

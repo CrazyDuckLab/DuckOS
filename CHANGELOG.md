@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.3
+
+- Show owner setup and sign-in in English, Russian, German or Spanish. Carry the chosen language and theme into the dashboard.
+- Request session revocation on sign-out. After initial setup, signing out brings back the standard login screen.
+- Clarify installation traffic, update requirements and which beta reports describe earlier builds.
+
 ## v1.0.2
 
 - Check network interfaces before writing files. On a loopback-only host the installer explains how to retry with a network adapter.

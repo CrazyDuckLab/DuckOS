@@ -1,6 +1,6 @@
 # DuckOS update system
 
-The DuckOS 1.0.2 `.tar.gz` archives are for fresh installations. If DuckOS is
+The DuckOS 1.0.3 `.tar.gz` archives are for fresh installations. If DuckOS is
 already running, keep its configuration and follow [updates and rollback](user/updates-and-rollback.md).
 An in-place update requires a signed `.duck` package and trusted keys.
 
