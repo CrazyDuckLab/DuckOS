@@ -32,7 +32,9 @@ if [[ "$(go env GOOS)" == linux ]]; then
   export PATH="$ROOT/.cache/bin:$PATH"
 fi
 if [[ ${1:-all} == --ci-source ]]; then
-  go test -race -count=1 -exec "bash $ROOT/scripts/ci-test-exec.sh" ./...
+  # On shared runners the identity package can take over ten minutes
+  # under the race detector. Leave time for the rest of the 20-minute job.
+  go test -race -count=1 -timeout=15m -exec "bash $ROOT/scripts/ci-test-exec.sh" ./...
 else
   go test -race -count=1 ./...
 fi
