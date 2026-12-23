@@ -130,9 +130,22 @@ func TestLauncherUnauthorizedPeerUID(t *testing.T) {
 	// denial of an unprivileged local caller over the real socket.
 	bin, _ := (&fakeNFT{}).script(t)
 	sock := startTestLauncherSimple(t, bin, uint32(os.Getuid())+137)
-	resp := dialAndSend(t, sock, Request{Op: OpApply, Batch: []byte(ownedApplyBatch)})
-	if resp.Status != 401 {
-		t.Fatalf("mismatched peer UID must get 401, got %d", resp.Status)
+	// Admission rejects this peer before reading any frame. Wait for the
+	// denial directly so the test cannot race the server closing the socket.
+	conn, err := net.DialTimeout("unix", sock, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var resp Response
+	if err := DecodeFrame(conn, &resp); err != nil {
+		t.Fatalf("read peer rejection: %v", err)
+	}
+	if resp.Status != 401 || resp.Code != "unauthorized" {
+		t.Fatalf("mismatched peer UID must be rejected before sending a frame, got %+v", resp)
 	}
 }
 
